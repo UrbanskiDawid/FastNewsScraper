@@ -1,0 +1,18 @@
+# Global URL blocklist: links matching any line are never queued or fetched.
+# One glob per line, matched against the whole URL (without #fragment):
+#   *  any characters, "/" included      ?  exactly one character
+# A pattern without "://" matches both http and https. # starts a comment.
+# Reloaded while the crawler runs (deployed to config/blocklist.txt).
+
+# eastmoney.com: numeric-id pages that look like articles but are not.
+# Real articles (finance./fund./stock.eastmoney.com/a/<id>.html,
+# caifuhao.eastmoney.com/news/<id>) are not matched.
+quote.eastmoney.com/*
+acttg.eastmoney.com/*
+i.eastmoney.com/*
+guba.eastmoney.com/*
+data.eastmoney.com/*
+group.eastmoney.com/*
+roadshow.eastmoney.com/*
+zqhd.eastmoney.com/*
+fund.eastmoney.com/??????.html*
