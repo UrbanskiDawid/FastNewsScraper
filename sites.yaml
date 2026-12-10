@@ -3,6 +3,7 @@
 #   domain: registrable domain (covers all subdomains, which share the budget)
 #   rpm:    steady-state max requests/minute (setup phase: 1 req/s for 10 min)
 #   p10/p90: expected publish volume, articles/hour
+#   crawl_delay: optional minimum seconds between requests, setup phase included
 
 sites:
   - { domain: sina.com.cn,          rpm: 30, p10: 54, p90: 625 }
@@ -23,4 +24,4 @@ sites:
   - { domain: elmundo.es,           rpm: 2,  p10: 4,  p90: 27 }
   - { domain: mediapart.fr,         rpm: 2,  p10: 4,  p90: 21 }
   - { domain: newindianexpress.com, rpm: 2,  p10: 0,  p90: 10 }
-  - { domain: zaobao.com.sg,        rpm: 2,  p10: 0,  p90: 10 }
+  - { domain: zaobao.com.sg,        rpm: 2,  p10: 0,  p90: 10, crawl_delay: 10 }  # AWS WAF challenges bursts; robots.txt Crawl-delay: 10

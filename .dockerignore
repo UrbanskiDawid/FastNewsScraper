@@ -1,0 +1,8 @@
+.git
+runs
+cache
+*.jsonl
+data
+config
+openobserve-data
+.env

@@ -1,0 +1,68 @@
+# News discovery crawler + OpenObserve (logs, requests, articles).
+#
+#   docker compose up -d --build     start (each crawler start = new run + new baseline)
+#   docker compose logs -f crawler   follow the crawler log
+#   docker compose exec crawler report -sites /config/sites.yaml   per-site summary of the newest run
+#   docker compose down              stop
+#
+# Crawler data: ./data/runs/<UTC timestamp>/ (articles.jsonl, requests.jsonl,
+# crawler.log, cache/). Site list: ./config/sites.yaml, URL blocklist:
+# ./config/blocklist.txt (one glob per line; edits to either apply in 5s).
+#
+# OpenObserve: UI on 127.0.0.1:5080 of the host (use an SSH tunnel), data in
+# ./openobserve-data. Credentials and the ingestion token come from ./.env,
+# which deploy/deploy.sh creates once and never changes:
+#   OO_USER, OO_PASSWORD, OO_TOKEN
+# Streams (org "default"): crawler_logs, crawler_requests, crawler_articles,
+# crawler_site_stats (fields: METRICS.md).
+#
+# Dashboards ("Crawler · Workers", "Crawler · Overview", "Crawler · Site") are defined in
+# cmd/provision and upserted by the one-shot "provision" service on every
+# `docker compose up`, so they survive restarts, redeploys and data wipes.
+# UI edits to them are overwritten on the next deploy.
+services:
+  openobserve:
+    image: public.ecr.aws/zinclabs/openobserve:latest
+    restart: unless-stopped
+    environment:
+      ZO_ROOT_USER_EMAIL: ${OO_USER:?missing; run deploy/deploy.sh to create .env}
+      ZO_ROOT_USER_PASSWORD: ${OO_PASSWORD:?missing}
+      ZO_ROOT_USER_TOKEN: ${OO_TOKEN:?missing}   # fixed ingestion token: survives restarts
+      ZO_DATA_DIR: /data
+    volumes:
+      - ./openobserve-data:/data
+    ports:
+      - "127.0.0.1:5080:5080"
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "3" }
+
+  provision:
+    image: news-crawler:latest
+    entrypoint: ["provision"]
+    command: []
+    depends_on: [openobserve, crawler]   # crawler: so the image is built first
+    restart: on-failure
+    environment:
+      OO_URL: http://openobserve:5080
+      OO_ORG: default
+      OO_USER: ${OO_USER}
+      OO_PASSWORD: ${OO_PASSWORD}
+
+  crawler:
+    build: .
+    image: news-crawler:latest
+    restart: unless-stopped
+    stop_grace_period: 10s
+    depends_on: [openobserve]
+    environment:
+      OO_URL: http://openobserve:5080
+      OO_ORG: default
+      OO_USER: ${OO_USER}
+      OO_TOKEN: ${OO_TOKEN}
+    volumes:
+      - ./config:/config:ro   # a directory, not the file: editors replace the file, which breaks single-file mounts
+      - ./data:/data
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "5" }
