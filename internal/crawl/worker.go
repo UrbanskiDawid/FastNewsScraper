@@ -7,7 +7,6 @@ package crawl
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -23,7 +22,6 @@ import (
 
 // Record is one emitted article (stream crawler_articles, see METRICS.md).
 type Record struct {
-	RunID        string    `json:"run_id,omitempty"`
 	Site         string    `json:"site"`
 	URL          string    `json:"url"`
 	Source       string    `json:"source"`      // the source (page, feed, sitemap) the link was first found on
@@ -67,7 +65,6 @@ type Record struct {
 // per-article records cannot show.
 type SiteStats struct {
 	Time              time.Time `json:"time"`
-	RunID             string    `json:"run_id,omitempty"`
 	Site              string    `json:"site"`
 	Phase             string    `json:"phase"`
 	RPMLimit          int       `json:"rpm_limit"`
@@ -79,7 +76,6 @@ type SiteStats struct {
 	SeenURLs          int       `json:"seen_urls"`            // article URLs known (baseline included)
 	HomePolls         int       `json:"home_polls"`           // successful homepage polls
 	NewLinks          int       `json:"new_links_total"`      // article links found after the baseline
-	BlockedLinks      int       `json:"blocked_links_total"`  // article-looking links skipped by the blocklist
 	SkippedLinks      int       `json:"skipped_links_total"`  // links not fetched: their URL template only ever showed non-articles (Learner)
 	BlockedTemplates  int       `json:"blocked_templates"`    // URL templates blocked by the Learner now
 	HomePollIntervalS float64   `json:"home_poll_interval_s"` // EWMA of seconds between homepage polls: the floor on discovery delay
@@ -129,18 +125,8 @@ type Config struct {
 	Transport  fetch.Transport
 	Emit       func(Record) // called from the worker's goroutine; must be safe for concurrent use across workers
 	SetupUntil time.Time    // 1 req/s per site until then, the site's RPM after
-	// Offline: the transport is the disk cache, which spends no budget, so
-	// the worker idles 1s whenever it has no article waiting instead of
-	// re-reading the homepage in a tight loop.
-	Offline bool
-	// Snapshot, if set, is called with a homepage response whenever it
-	// shows article links not seen before (to record its history).
-	Snapshot func(*fetch.Response) error
-	// RunID and RunStart label the records; RunStart is the "new" cut-off.
-	RunID    string
+	// RunStart is the "new" cut-off: when the crawler first started on its data dir.
 	RunStart time.Time
-	// Blocklist, if set, holds URL patterns never to queue or fetch.
-	Blocklist *sites.Blocklist
 	// Stats, if set, gets a SiteStats snapshot at most every StatsEvery
 	// (default 30s), from the worker's goroutine.
 	Stats      func(SiteStats)
@@ -185,7 +171,6 @@ type Worker struct {
 
 	// counters for SiteStats
 	newLinks     int
-	blocked      int
 	skipped      int
 	skipWarned   bool
 	homeErrs     int
@@ -324,12 +309,6 @@ func (w *Worker) Run(ctx context.Context) {
 		}
 		w.step(ctx)
 		w.maybeStats()
-		if w.cfg.Offline && len(w.queue) == 0 && len(w.backlog) == 0 {
-			select {
-			case <-ctx.Done():
-			case <-time.After(time.Second):
-			}
-		}
 	}
 }
 
@@ -476,11 +455,6 @@ func (w *Worker) pollHome(ctx context.Context) {
 	}
 	w.homeSrc.URL = w.home
 	found := w.ingest(w.homeSrc, links, now)
-	if found > 0 && w.cfg.Snapshot != nil {
-		if err := w.cfg.Snapshot(resp); err != nil {
-			slog.Warn("snapshot", "site", w.site.Domain, "err", err)
-		}
-	}
 	if baseline {
 		slog.Info("baseline", "site", w.site.Domain, "links", len(links), "articles", found)
 	}
@@ -505,21 +479,18 @@ func (w *Worker) checkStale(now time.Time) {
 }
 
 func (w *Worker) fetchArticle(ctx context.Context, p pending) {
-	r := Record{RunID: w.cfg.RunID, Site: w.site.Domain, URL: p.url, Source: p.source, SourceKind: p.sourceKind,
+	r := Record{Site: w.site.Domain, URL: p.url, Source: p.source, SourceKind: p.sourceKind,
 		Baseline: p.baseline, DiscoveredAt: p.discoveredAt}
 	if sg := w.seen[page.Key(p.url)]; sg != nil {
 		r.SeenBy = sg.sources
-	}
-	if w.cfg.Blocklist.Blocked(p.url) {
-		return // queued before the blocklist changed: spend nothing on it
 	}
 	if w.learn.Skip(p.url, p.anchor) {
 		w.skip(p.url) // queued before its template was learned
 		return
 	}
 	resp, err := w.cfg.Transport.Get(fetch.WithKind(ctx, "article"), p.url)
-	if errors.Is(err, fetch.ErrNotCached) || ctx.Err() != nil {
-		return // offline run: never prefetched; or shutting down
+	if ctx.Err() != nil {
+		return // shutting down
 	}
 	if why, challenged := w.observe(resp, err, false, time.Now()); challenged {
 		w.updateHealth(time.Now()) // a challenged article fetch puts the whole site on hold
@@ -709,7 +680,6 @@ func (w *Worker) maybeStats() {
 	w.lastStats = now
 	s := SiteStats{
 		Time:              now,
-		RunID:             w.cfg.RunID,
 		Site:              w.site.Domain,
 		Phase:             w.budget.Phase(now),
 		RPMLimit:          w.budget.RPM(),
@@ -720,7 +690,6 @@ func (w *Worker) maybeStats() {
 		SeenURLs:          len(w.seen),
 		HomePolls:         w.polls,
 		NewLinks:          w.newLinks,
-		BlockedLinks:      w.blocked,
 		SkippedLinks:      w.skipped,
 		BlockedTemplates:  w.learn.BlockedTemplates(),
 		HomePollIntervalS: w.pollInterval,

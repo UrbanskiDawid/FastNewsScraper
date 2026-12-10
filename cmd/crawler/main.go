@@ -7,6 +7,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
 	"log/slog"
@@ -33,57 +34,31 @@ type running struct {
 
 func main() {
 	path := flag.String("sites", "sites.yaml", "path to the site list")
-	blockPath := flag.String("blocklist", "", "path to the URL blocklist (one glob per line; reloaded while running)")
 	poll := flag.Duration("poll", 5*time.Second, "how often to re-read the site list")
-	out := flag.String("out", "articles.jsonl", "where to append emitted articles")
-	reqLog := flag.String("requests", "requests.jsonl", "where to append one line per request sent (redirect hops included)")
-	cacheDir := flag.String("cache", "", "serve pages from this disk cache instead of the network (dev only; see cmd/prefetch)")
-	record := flag.String("record", "", "fetch from the network and also save every response to this cache dir")
-	runs := flag.String("runs", "", "keep the run in <runs>/<run_id>/ (articles.jsonl, requests.jsonl, crawler.log, state/, cache/); <runs>/current names the run, and a restart continues it")
-	newRun := flag.Bool("new-run", false, "with -runs: start a new run (new baseline, nothing learned) instead of continuing <runs>/current")
+	dataDir := flag.String("data", "data", "where everything is kept (articles.jsonl, requests.jsonl, stats.jsonl, sources.jsonl, crawler.log, state/, start.json); a restart continues from it, an empty dir starts over")
 	flag.Parse()
 
-	runStart := time.Now()
-	runID := runStart.UTC().Format("20060102-150405") // also the run directory name
-	statsPath := "stats.jsonl"
-	sourcesPath := "sources.jsonl"
-	var logOut io.Writer = os.Stderr
-	var runDir, stateDir string
-	resumed := false
-	if *runs != "" {
-		if !*newRun {
-			if m, ok := currentRun(*runs); ok {
-				runID, runStart, resumed = m.RunID, m.RunStart, true
-			}
-		}
-		dir := filepath.Join(*runs, runID)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			slog.Error("create run dir", "err", err)
-			os.Exit(1)
-		}
-		if !resumed {
-			if err := startRun(*runs, runMeta{RunID: runID, RunStart: runStart}); err != nil {
-				slog.Error("start run", "err", err)
-				os.Exit(1)
-			}
-		}
-		stateDir = filepath.Join(dir, "state")
-		*out = filepath.Join(dir, "articles.jsonl")
-		*reqLog = filepath.Join(dir, "requests.jsonl")
-		statsPath = filepath.Join(dir, "stats.jsonl")
-		sourcesPath = filepath.Join(dir, "sources.jsonl")
-		if *cacheDir == "" {
-			*record = filepath.Join(dir, "cache")
-		}
-		lf, err := os.OpenFile(filepath.Join(dir, "crawler.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-		if err != nil {
-			slog.Error("open log", "err", err)
-			os.Exit(1)
-		}
-		defer lf.Close()
-		logOut = io.MultiWriter(os.Stderr, lf)
-		runDir = dir
+	dir := *dataDir
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		slog.Error("create data dir", "err", err)
+		os.Exit(1)
 	}
+	start, resumed := readStart(dir)
+	if !resumed {
+		start = time.Now()
+		if err := writeStart(dir, start); err != nil {
+			slog.Error("write start", "err", err)
+			os.Exit(1)
+		}
+	}
+	reqLog := filepath.Join(dir, "requests.jsonl")
+	lf, err := os.OpenFile(filepath.Join(dir, "crawler.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		slog.Error("open log", "err", err)
+		os.Exit(1)
+	}
+	defer lf.Close()
+	logOut := io.MultiWriter(os.Stderr, lf)
 
 	// Logs (and request/article records) also go to OpenObserve when
 	// OO_URL is set. Shipping never blocks: if it is down, records are
@@ -99,27 +74,26 @@ func main() {
 	if ship != nil {
 		slog.Info("shipping logs to openobserve", "url", os.Getenv("OO_URL"), "org", os.Getenv("OO_ORG"))
 	}
-	switch {
-	case resumed:
-		slog.Info("run continued", "dir", runDir, "run_id", runID, "run_start", runStart.UTC().Format(time.RFC3339),
-			"phase", map[bool]string{true: "setup", false: "steady"}[time.Now().Before(runStart.Add(setupDuration))])
-	case runDir != "":
-		slog.Info("run started", "dir", runDir, "run_id", runID)
+	if resumed {
+		slog.Info("continued", "dir", dir, "start", start.UTC().Format(time.RFC3339),
+			"phase", map[bool]string{true: "setup", false: "steady"}[time.Now().Before(start.Add(setupDuration))])
+	} else {
+		slog.Info("started", "dir", dir)
 	}
-	// The requests an earlier process of this run sent in the last minute:
+	// The requests an earlier process sent in the last minute:
 	// each site's budget starts from them, so a restart cannot burst.
 	var prior map[string][]time.Time
 	if resumed {
-		prior = recentGrants(*reqLog, time.Now())
+		prior = recentGrants(reqLog, time.Now())
 	}
 
-	writeArt, closeOut := jsonl[crawl.Record](*out)
+	writeArt, closeOut := jsonl[crawl.Record](filepath.Join(dir, "articles.jsonl"))
 	defer closeOut()
-	writeReq, closeReq := jsonl[fetch.RequestLog](*reqLog)
+	writeReq, closeReq := jsonl[fetch.RequestLog](reqLog)
 	defer closeReq()
-	writeStats, closeStats := jsonl[crawl.SiteStats](statsPath)
+	writeStats, closeStats := jsonl[crawl.SiteStats](filepath.Join(dir, "stats.jsonl"))
 	defer closeStats()
-	writeSources, closeSources := jsonl[crawl.SourceStats](sourcesPath)
+	writeSources, closeSources := jsonl[crawl.SourceStats](filepath.Join(dir, "sources.jsonl"))
 	defer closeSources()
 	emit, logReq, stats, srcStats := writeArt, writeReq, writeStats, writeSources
 	if ship != nil {
@@ -131,43 +105,18 @@ func main() {
 
 	h := fetch.NewHTTP()
 	h.Log = logReq
-	h.RunID = runID
-	var tr fetch.Transport = h
-	offline := *cacheDir != ""
-	switch {
-	case offline:
-		tr = fetch.Cache{Dir: *cacheDir}
-		slog.Info("offline: serving pages from disk cache", "dir", *cacheDir)
-	case *record != "":
-		tr = fetch.Recorder{Next: tr, Cache: fetch.Cache{Dir: *record}}
-	}
-	var snapshot func(*fetch.Response) error
-	if *record != "" {
-		snapshot = fetch.Cache{Dir: *record}.Snapshot
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	cfg := crawl.Config{
-		Transport:   tr,
+		Transport:   h,
 		Emit:        emit,
-		SetupUntil:  runStart.Add(setupDuration),
-		RunID:       runID,
-		RunStart:    runStart,
+		SetupUntil:  start.Add(setupDuration),
+		RunStart:    start,
 		Stats:       stats,
 		SourceStats: srcStats,
-		Offline:     offline,
-		Snapshot:    snapshot,
-		StateDir:    stateDir,
-	}
-	if *blockPath != "" {
-		bl, err := sites.WatchBlocklist(ctx, *blockPath, *poll)
-		if err != nil {
-			slog.Error("load blocklist", "path", *blockPath, "err", err)
-			os.Exit(1)
-		}
-		cfg.Blocklist = bl
+		StateDir:    filepath.Join(dir, "state"),
 	}
 	workers := map[string]*running{}
 	var wg sync.WaitGroup // workers save their state on the way out
@@ -210,49 +159,42 @@ func main() {
 	wg.Wait()
 }
 
-// runMeta is <runs>/<run_id>/run.json: what a restart needs to continue
-// the run.
-type runMeta struct {
-	RunID    string    `json:"run_id"`
-	RunStart time.Time `json:"run_start"`
+// start.json keeps the start time: the "new article" cut-off and the end of
+// the setup phase, which a restart must not move.
+type startFile struct {
+	Start time.Time `json:"start"`
 }
 
-// currentRun reads the run <runs>/current points to.
-func currentRun(runs string) (runMeta, bool) {
-	id, err := os.Readlink(filepath.Join(runs, "current"))
-	if err != nil {
-		return runMeta{}, false
+// readStart reads <dir>/start.json; false means start over.
+func readStart(dir string) (time.Time, bool) {
+	raw, err := os.ReadFile(filepath.Join(dir, "start.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, false
 	}
-	raw, err := os.ReadFile(filepath.Join(runs, filepath.Base(id), "run.json"))
-	var m runMeta
+	var f startFile
 	if err == nil {
-		err = json.Unmarshal(raw, &m)
+		err = json.Unmarshal(raw, &f)
 	}
-	if err != nil || m.RunID == "" || m.RunStart.IsZero() {
-		slog.Warn("current run unreadable, starting a new one", "runs", runs, "current", id, "err", err)
-		return runMeta{}, false
+	if err != nil || f.Start.IsZero() {
+		slog.Warn("start.json unreadable, starting over", "dir", dir, "err", err)
+		return time.Time{}, false
 	}
-	return m, true
+	return f.Start, true
 }
 
-// startRun writes the new run's run.json and points <runs>/current at it.
-func startRun(runs string, m runMeta) error {
-	raw, err := json.MarshalIndent(m, "", "  ")
+func writeStart(dir string, t time.Time) error {
+	raw, err := json.MarshalIndent(startFile{Start: t}, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(runs, m.RunID, "run.json"), raw, 0o644); err != nil {
+	tmp := filepath.Join(dir, "start.json.tmp")
+	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
 		return err
 	}
-	tmp := filepath.Join(runs, ".current.tmp")
-	os.Remove(tmp)
-	if err := os.Symlink(m.RunID, tmp); err != nil {
-		return err
-	}
-	return os.Rename(tmp, filepath.Join(runs, "current"))
+	return os.Rename(tmp, filepath.Join(dir, "start.json"))
 }
 
-// recentGrants reads the end of a run's requests.jsonl and returns, per
+// recentGrants reads the end of requests.jsonl and returns, per
 // site, the grant times of the requests sent in the minute before now.
 func recentGrants(path string, now time.Time) map[string][]time.Time {
 	out := map[string][]time.Time{}

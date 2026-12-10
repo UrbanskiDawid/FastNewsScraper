@@ -1,6 +1,5 @@
-// Package fetch is how the crawler talks to the outside world. Everything
-// goes through a Transport, so a worker does not know (or care) whether a
-// page comes from the network or from the local disk cache.
+// Package fetch is how the crawler talks to the outside world: every
+// request goes through a Transport and is paced by a Budget.
 package fetch
 
 import (
@@ -22,14 +21,11 @@ type Response struct {
 	Body      []byte      `json:"-"`
 }
 
-// Transport fetches one URL. Implementations: HTTP (network), Cache (disk
-// only) and Recorder (network, saving every response to the cache).
+// Transport fetches one URL. HTTP is the network implementation; tests
+// substitute their own.
 type Transport interface {
 	Get(ctx context.Context, url string) (*Response, error)
 }
-
-// ErrNotCached is returned by Cache.Get for a URL that was never saved.
-var ErrNotCached = errors.New("not in cache")
 
 // ErrNoBudget is returned for a request whose context carries no Budget:
 // the HTTP transport never sends a request that is not counted.
@@ -42,7 +38,6 @@ const maxRedirects = 5
 // A redirected fetch produces one line per hop.
 type RequestLog struct {
 	Time     time.Time `json:"time"` // when the budget granted the request
-	RunID    string    `json:"run_id,omitempty"`
 	Site     string    `json:"site"`
 	Kind     string    `json:"kind,omitempty"` // home, section, feed, sitemap (source polls), discover (probing a candidate source), article
 	Hop      int       `json:"hop"`            // 0 = the request asked for, 1+ = redirect hops
@@ -63,7 +58,6 @@ type HTTP struct {
 	UserAgent string
 	MaxBody   int64            // bytes; longer bodies are cut
 	Log       func(RequestLog) // optional; called once per round trip
-	RunID     string           // copied into every RequestLog
 }
 
 // NewHTTP returns an HTTP transport with sane defaults.
@@ -159,7 +153,7 @@ func (h *HTTP) log(ctx context.Context, b *Budget, hop int, url string, resp *ht
 		return
 	}
 	l := RequestLog{
-		Time: start, RunID: h.RunID, Site: b.Site, Kind: kindFrom(ctx), Hop: hop,
+		Time: start, Site: b.Site, Kind: kindFrom(ctx), Hop: hop,
 		Phase: b.Phase(start), RPMLimit: b.RPM(),
 		URL: url, Bytes: n, MS: time.Since(start).Milliseconds(),
 	}

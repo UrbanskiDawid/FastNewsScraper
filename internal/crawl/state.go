@@ -39,7 +39,6 @@ type workerState struct {
 	Polls        int            `json:"polls"`
 	Turn         int            `json:"turn"`
 	NewLinks     int            `json:"new_links"`
-	Blocked      int            `json:"blocked"`
 	Skipped      int            `json:"skipped"`
 	LastPoll     time.Time      `json:"last_poll"`
 	PollInterval float64        `json:"poll_interval"`
@@ -183,7 +182,7 @@ func (w *Worker) snapshot(now time.Time) workerState {
 	st := workerState{
 		Version: stateVersion, Saved: now, Site: w.site.Domain,
 		Home: w.home, HomeOK: w.homeOK, Tries: w.tries, Polls: w.polls, Turn: w.turn,
-		NewLinks: w.newLinks, Blocked: w.blocked, Skipped: w.skipped,
+		NewLinks: w.newLinks, Skipped: w.skipped,
 		LastPoll: w.lastPoll, PollInterval: w.pollInterval, LastNewLink: w.lastNewLink,
 		Classes: w.classes, BestURL: w.bestURL,
 		BudgetUsed: w.budget.Used(), CoolUntil: w.budget.CoolingUntil(), Strikes: w.strikes,
@@ -236,7 +235,7 @@ func (w *Worker) knownMask(k string) uint64 {
 
 func (w *Worker) restore(st workerState) {
 	w.home, w.homeOK, w.tries, w.polls, w.turn = st.Home, st.HomeOK, st.Tries, st.Polls, st.Turn
-	w.newLinks, w.blocked, w.skipped = st.NewLinks, st.Blocked, st.Skipped
+	w.newLinks, w.skipped = st.NewLinks, st.Skipped
 	w.lastPoll, w.pollInterval, w.lastNewLink = st.LastPoll, st.PollInterval, st.LastNewLink
 	w.bestURL = st.BestURL
 	if st.Classes != nil {

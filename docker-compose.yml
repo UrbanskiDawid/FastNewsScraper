@@ -1,14 +1,13 @@
 # News discovery crawler + OpenObserve (logs, requests, articles).
 #
-#   docker compose up -d --build     start; a restart continues the current run (data/runs/current)
-#                                    with what it learned; remove data/runs/current for a new run
+#   docker compose up -d --build     start; a restart continues from ./data with what it learned;
+#                                    empty ./data to start over
 #   docker compose logs -f crawler   follow the crawler log
-#   docker compose exec crawler report -sites /config/sites.yaml   per-site summary of the newest run
 #   docker compose down              stop
 #
-# Crawler data: ./data/runs/<UTC timestamp>/ (articles.jsonl, requests.jsonl,
-# crawler.log, run.json, state/, cache/); ./data/runs/current points at the run. Site list: ./config/sites.yaml, URL blocklist:
-# ./config/blocklist.txt (one glob per line; edits to either apply in 5s).
+# Crawler data: ./data/ (articles.jsonl, requests.jsonl, stats.jsonl, sources.jsonl,
+# crawler.log, start.json, state/). Site list: ./config/sites.yaml
+# (edits apply in 5s).
 #
 # OpenObserve: UI on 127.0.0.1:5080 of the host (use an SSH tunnel), data in
 # ./openobserve-data. Credentials and the ingestion token come from ./.env,

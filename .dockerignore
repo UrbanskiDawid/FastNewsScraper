@@ -1,6 +1,4 @@
 .git
-runs
-cache
 *.jsonl
 data
 config

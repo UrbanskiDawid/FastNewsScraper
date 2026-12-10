@@ -1,8 +1,7 @@
 package main
 
 // The dashboards. Every panel is SQL over the crawler's streams (fields are
-// documented in METRICS.md). Dashboard time range filters all panels; runs
-// never overlap in time, so the range also selects the run.
+// documented in METRICS.md). The dashboard time range filters all panels.
 
 // gridCols is the width of the OpenObserve dashboard grid.
 const gridCols = 192
@@ -13,11 +12,11 @@ func overview() dashboard {
 	l := &layout{}
 
 	b.add(l.next(gridCols/5, 7), metric("Healthy workers (now)",
-		"Newest run: last homepage poll answered 200 with article links on it, and a new article link was found recently.",
+		"Last homepage poll answered 200 with article links on it, and a new article link was found recently.",
 		`WITH `+latestHealth+`
 SELECT sum(CASE WHEN healthy AND ts > `+nowMicros+` - 90000000 THEN 1 ELSE 0 END) AS y_axis_1 FROM h`))
 	b.add(l.next(gridCols/5, 7), metric("New articles",
-		"Articles published after the run started (class=new), deduplicated by URL.",
+		"Articles published after the crawler started (class=new), deduplicated by URL.",
 		`SELECT count(DISTINCT url) AS y_axis_1 FROM "crawler_articles" WHERE class = 'new'`))
 	b.add(l.next(gridCols/5, 7), metric("Discovery delay p50 (s)",
 		"Median seconds from publication to discovery, new articles only.",
@@ -31,7 +30,7 @@ SELECT sum(CASE WHEN healthy AND ts > `+nowMicros+` - 90000000 THEN 1 ELSE 0 END
 	l.row()
 
 	b.add(l.next(gridCols, 14), table("Discovery per site",
-		"new counts; resurfaced = old articles rotated onto the homepage; unknown = no zoned publish time; startup = on the homepage when the run began (reported, not counted).",
+		"new counts; resurfaced = old articles rotated onto the homepage; unknown = no zoned publish time; startup = on the homepage when the crawler started (reported, not counted).",
 		`SELECT site AS x_axis_1,
   count(DISTINCT CASE WHEN class = 'new' THEN url END) AS y_axis_1,
   count(DISTINCT CASE WHEN class = 'resurfaced' THEN url END) AS y_axis_2,
@@ -61,7 +60,7 @@ FROM "crawler_site_stats" GROUP BY x_axis_1 ORDER BY x_axis_1`,
 
 	b.add(l.next(gridCols, 14), table("Best source per site (now)",
 		"The source each site's scheduler found to show new articles first most often (rate × first share), and how many sources it polls. Per-source detail: Crawler · Site → Sources.",
-		`WITH lt AS (SELECT site, max(_timestamp) AS ts FROM "crawler_site_stats" WHERE `+latestRun+` GROUP BY site)
+		`WITH lt AS (SELECT site, max(_timestamp) AS ts FROM "crawler_site_stats" GROUP BY site)
 SELECT s.site AS x_axis_1, coalesce(s.best_source_kind, '') AS x_axis_2, coalesce(s.best_source, '(learning)') AS x_axis_3,
   s.sources_active AS y_axis_1, s.sources_total AS y_axis_2, s.discover_probes AS y_axis_3
 FROM "crawler_site_stats" s JOIN lt ON s.site = lt.site AND s._timestamp = lt.ts ORDER BY x_axis_2, x_axis_1`,
@@ -71,10 +70,10 @@ FROM "crawler_site_stats" s JOIN lt ON s.site = lt.site AND s._timestamp = lt.ts
 
 	b.add(l.next(gridCols, 14), table("Coverage per site (now)",
 		"How much of what each site publishes we find. coverage %: new articles seen ÷ capture–recapture estimate of articles published, from the two sources that share the most new articles (an upper bound: those sources are not independent; empty until they share 5). single-source %: new articles only one source showed. late %: new articles found more than 30 min after publication. text %: fetched article pages with main text. See METRICS.md → Coverage.",
-		`WITH lt AS (SELECT site, max(_timestamp) AS ts FROM "crawler_site_stats" WHERE `+latestRun+` GROUP BY site),
+		`WITH lt AS (SELECT site, max(_timestamp) AS ts FROM "crawler_site_stats" GROUP BY site),
 a AS (SELECT site, round(100.0 * sum(CASE WHEN late THEN 1 ELSE 0 END) / nullif(sum(CASE WHEN class = 'new' THEN 1 ELSE 0 END), 0), 0) AS late_pct,
   round(100.0 * sum(CASE WHEN has_text THEN 1 ELSE 0 END) / nullif(sum(CASE WHEN status = 200 THEN 1 ELSE 0 END), 0), 0) AS text_pct
-  FROM "crawler_articles" WHERE `+latestRun+` GROUP BY site)
+  FROM "crawler_articles" GROUP BY site)
 SELECT s.site AS x_axis_1, coalesce(s.coverage_pair, '(not enough overlap yet)') AS x_axis_2,
   round(s.coverage_pct, 0) AS y_axis_1, s.coverage_seen AS y_axis_2, round(s.coverage_est_total, 0) AS y_axis_3,
   round(s.single_source_pct, 0) AS y_axis_4, a.late_pct AS y_axis_5, a.text_pct AS y_axis_6
@@ -140,7 +139,7 @@ func siteDetail() dashboard {
 
 	b.add(l.next(gridCols/3, 9), table("Health (now)",
 		healthDesc,
-		`WITH lt AS (SELECT max(_timestamp) AS ts FROM "crawler_site_stats" WHERE `+site+` AND `+latestRun+`)
+		`WITH lt AS (SELECT max(_timestamp) AS ts FROM "crawler_site_stats" WHERE `+site+`)
 SELECT `+healthCase+` AS x_axis_1, s.health_reason AS x_axis_2, s.phase AS x_axis_3
 FROM "crawler_site_stats" s JOIN lt ON s._timestamp = lt.ts WHERE s.`+site,
 		[]string{"health", "reason", "phase"}, nil))
@@ -153,7 +152,7 @@ FROM "crawler_site_stats" WHERE `+site+` GROUP BY x_axis_1 ORDER BY x_axis_1`,
 
 	b.add(l.next(gridCols, 16), table("Sources (now)",
 		"Every source the worker found and how it compares. first share = smoothed share of the links new to it that it showed before any other source (0.5 = no data yet). lead = seconds ahead of the runner-up when first; lag = seconds behind the first source when not. budget % = its polls ÷ all the site's requests, last 10 min: the scheduler moves this towards the source that shows articles first. best = the one it counts on now.",
-		`WITH lt AS (SELECT url, max(_timestamp) AS ts FROM "crawler_source_stats" WHERE `+site+` AND `+latestSourceRun+` GROUP BY url)
+		`WITH lt AS (SELECT url, max(_timestamp) AS ts FROM "crawler_source_stats" WHERE `+site+` GROUP BY url)
 SELECT CASE WHEN s.best THEN 'BEST' ELSE '' END AS x_axis_1, s.kind AS x_axis_2, s.url AS x_axis_3, s.state AS x_axis_4, s.origin AS x_axis_5,
   round(s.first_share, 2) AS y_axis_1, round(s.lead_s) AS y_axis_2, round(s.lag_s) AS y_axis_3,
   s.new_total AS y_axis_4, s.seconds AS y_axis_5, round(s.rate_per_h, 1) AS y_axis_6,
@@ -248,18 +247,12 @@ FROM "crawler_logs" WHERE `+site+` AND (level IN ('WARN', 'ERROR') OR msg IN ('w
 	return b
 }
 
-// latestRun limits a query to the newest run (each crawler start is one).
-const latestRun = `run_id = (SELECT max(run_id) FROM "crawler_site_stats")`
-
-// latestSourceRun is latestRun for the source stream.
-const latestSourceRun = `run_id = (SELECT max(run_id) FROM "crawler_source_stats")`
-
 // nowMicros is the current time in _timestamp units (microseconds).
 const nowMicros = `cast(to_unixtime(now()) AS BIGINT) * 1000000`
 
 // latestHealth is a CTE pair giving each site's newest stats row ("h":
-// site, healthy, health_reason, ts) in the newest run.
-const latestHealth = `lt AS (SELECT site, max(_timestamp) AS ts FROM "crawler_site_stats" WHERE ` + latestRun + ` GROUP BY site),
+// site, healthy, health_reason, ts).
+const latestHealth = `lt AS (SELECT site, max(_timestamp) AS ts FROM "crawler_site_stats" GROUP BY site),
 h AS (SELECT s.site, s.healthy, s.health_state, s.health_reason, s._timestamp AS ts FROM "crawler_site_stats" s JOIN lt ON s.site = lt.site AND s._timestamp = lt.ts)`
 
 // healthCase turns a newest stats row (healthy, health_state, ts) into OK /
@@ -267,13 +260,13 @@ h AS (SELECT s.site, s.healthy, s.health_state, s.health_reason, s._timestamp AS
 const healthCase = `CASE WHEN ts <= ` + nowMicros + ` - 90000000 THEN 'STOPPED' WHEN healthy THEN 'OK'
   WHEN health_state = 'starting' THEN 'STARTING' ELSE 'UNHEALTHY' END`
 
-const healthDesc = "OK = last homepage poll answered 200 with article links on it, and new article links are being found. STARTING = the page loads with article links but no new article has appeared since the run began: not proven yet, not counted as healthy. UNHEALTHY = reason is the first failed check; challenged (…), backing off … = the site answered with a bot wall or rate limit and we are cooling off. STOPPED = no report for 90 s."
+const healthDesc = "OK = last homepage poll answered 200 with article links on it, and new article links are being found. STARTING = the page loads with article links but no new article has appeared since the crawler started: not proven yet, not counted as healthy. UNHEALTHY = reason is the first failed check; challenged (…), backing off … = the site answered with a bot wall or rate limit and we are cooling off. STOPPED = no report for 90 s."
 
 // workers is the at-a-glance board: one row per running worker with the
 // numbers that matter (requests sent, new articles found, how fast).
 func workers() dashboard {
 	b := newDashboard("Crawler · Workers",
-		"Newest run only: every site worker, requests sent, new articles discovered and discovery delay. Definitions: METRICS.md.", "6h", nil)
+		"Every site worker, requests sent, new articles discovered and discovery delay. Definitions: METRICS.md.", "6h", nil)
 	b.Refresh = 30
 	l := &layout{}
 
@@ -284,32 +277,32 @@ SELECT sum(CASE WHEN healthy AND ts > `+nowMicros+` - 90000000 THEN 1 ELSE 0 END
 	b.add(l.next(gridCols/6, 7), metric("Workers running",
 		"Sites whose worker reported in the last 90 seconds.",
 		`SELECT count(DISTINCT site) AS y_axis_1 FROM "crawler_site_stats"
-WHERE `+latestRun+` AND _timestamp > `+nowMicros+` - 90000000`))
+WHERE _timestamp > `+nowMicros+` - 90000000`))
 	b.add(l.next(gridCols/6, 7), metric("New articles discovered",
-		"Articles published after the run started (class=new), deduplicated by URL.",
-		`SELECT count(DISTINCT url) AS y_axis_1 FROM "crawler_articles" WHERE class = 'new' AND `+latestRun))
+		"Articles published after the crawler started (class=new), deduplicated by URL.",
+		`SELECT count(DISTINCT url) AS y_axis_1 FROM "crawler_articles" WHERE class = 'new'`))
 	b.add(l.next(gridCols/6, 7), metric("Startup articles (not new)",
-		"Already on the homepage when the run began. Reported so every site shows data from the first minutes; never counted as discovered.",
-		`SELECT count(DISTINCT url) AS y_axis_1 FROM "crawler_articles" WHERE class = 'startup' AND `+latestRun))
+		"Already on the homepage when the crawler started. Reported so every site shows data from the first minutes; never counted as discovered.",
+		`SELECT count(DISTINCT url) AS y_axis_1 FROM "crawler_articles" WHERE class = 'startup'`))
 	b.add(l.next(gridCols/6, 7), metric("Requests sent",
 		"Every request, redirect hops included.",
-		`SELECT count(*) AS y_axis_1 FROM "crawler_requests" WHERE `+latestRun))
+		`SELECT count(*) AS y_axis_1 FROM "crawler_requests"`))
 	b.add(l.next(gridCols/6, 7), metric("Discovery delay p50 (min)",
 		"Median minutes from publication to discovery, new articles. Lower is better: speed is the goal.",
-		`SELECT round(approx_percentile_cont(delay_s, 0.5) / 60.0, 1) AS y_axis_1 FROM "crawler_articles" WHERE class = 'new' AND `+latestRun))
+		`SELECT round(approx_percentile_cont(delay_s, 0.5) / 60.0, 1) AS y_axis_1 FROM "crawler_articles" WHERE class = 'new'`))
 	l.row()
 
 	b.add(l.next(gridCols, 20), table("Workers",
-		"health: OK = last homepage poll answered 200 with article links on it and new article links are being found; STARTING = loads with article links, no new article yet (not proven, not counted healthy); UNHEALTHY = the first check that failed is in reason (challenged … backing off = bot wall / rate limit, cooling off); STOPPED = no report for 90 s. budget % = use of the allowed rate over the last 2 min. startup = already on the homepage when the run began: reported, never counted as new.",
+		"health: OK = last homepage poll answered 200 with article links on it and new article links are being found; STARTING = loads with article links, no new article yet (not proven, not counted healthy); UNHEALTHY = the first check that failed is in reason (challenged … backing off = bot wall / rate limit, cooling off); STOPPED = no report for 90 s. budget % = use of the allowed rate over the last 2 min. startup = already on the homepage when the crawler started: reported, never counted as new.",
 		`WITH st AS (
   SELECT site, max(_timestamp) AS last_ts, max(phase) AS phase, max(rpm_limit) AS rpm, max(budget_used_total) AS req,
     avg(CASE WHEN _timestamp > `+nowMicros+` - 120000000 THEN budget_util_pct END) AS util
-  FROM "crawler_site_stats" WHERE `+latestRun+` GROUP BY site),
+  FROM "crawler_site_stats" GROUP BY site),
 ar AS (
   SELECT site, count(DISTINCT CASE WHEN class = 'new' THEN url END) AS new_articles,
     count(DISTINCT CASE WHEN class = 'startup' THEN url END) AS startup_articles,
     approx_percentile_cont(CASE WHEN class = 'new' THEN delay_s END, 0.5) AS p50
-  FROM "crawler_articles" WHERE `+latestRun+` GROUP BY site),
+  FROM "crawler_articles" GROUP BY site),
 `+latestHealth+`
 SELECT st.site AS x_axis_1,
   CASE WHEN st.last_ts <= `+nowMicros+` - 90000000 THEN 'STOPPED'
@@ -326,14 +319,14 @@ ORDER BY x_axis_2 DESC, y_axis_4 DESC`,
 	l.row()
 
 	b.add(l.next(gridCols/2, 12), timeseries("bar", "Articles reported, by class",
-		"10-minute buckets. new = published during the run (counts). startup = on the homepage when the run began (does not count). resurfaced / unknown / future: see METRICS.md.",
+		"10-minute buckets. new = published after the crawler started (counts). startup = on the homepage when the crawler started (does not count). resurfaced / unknown / future: see METRICS.md.",
 		`SELECT histogram(_timestamp, '10 minute') AS x_axis_1, class AS breakdown_1, count(DISTINCT url) AS y_axis_1
-FROM "crawler_articles" WHERE `+latestRun+` GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,
+FROM "crawler_articles" GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,
 		"class", "articles"))
 	b.add(l.next(gridCols/2, 12), timeseries("line", "Requests sent per minute",
 		"All sites together, redirect hops included. Drops at the end of the 10-minute setup phase.",
 		`SELECT histogram(_timestamp, '1 minute') AS x_axis_1, count(*) AS y_axis_1
-FROM "crawler_requests" WHERE `+latestRun+` GROUP BY x_axis_1 ORDER BY x_axis_1`,
+FROM "crawler_requests" GROUP BY x_axis_1 ORDER BY x_axis_1`,
 		"", "requests/min"))
 	return b
 }

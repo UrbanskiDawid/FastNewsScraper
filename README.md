@@ -13,13 +13,10 @@ to spend each request. It measures its own delay and coverage while it runs.
 ## Running it
 
 ```sh
-deploy/deploy.sh                 # copy to the server, build, (re)start: continues the current run
-deploy/deploy.sh --new-run       # same, but start a new run (new baseline, nothing learned)
-docker compose exec crawler report -sites /config/sites.yaml   # per-site summary of the run
+deploy/deploy.sh                 # copy to the server, build, (re)start: continues from data/
 ```
 
-Locally: `go run ./cmd/crawler -sites sites.yaml -runs data/runs` and then
-`go run ./cmd/report -run data/runs/current`. The dashboards are in OpenObserve
+Locally: `go run ./cmd/crawler -sites sites.yaml -data data`. The dashboards are in OpenObserve
 (`127.0.0.1:5080` on the server, through an SSH tunnel): *Crawler · Workers*,
 *Crawler · Overview*, *Crawler · Site*.
 
@@ -39,14 +36,12 @@ sites.yaml ──(reloaded every 5 s)──► one Worker per site ──► Tra
 
 | package | role |
 |---|---|
-| `cmd/crawler` | loads and watches `sites.yaml`, starts/stops/updates workers, continues the current run |
+| `cmd/crawler` | loads and watches `sites.yaml`, starts/stops/updates workers, continues from the data directory |
 | `internal/crawl` | the per-site worker: discovery (`discover.go`), sources and scheduler (`source.go`), the article/not-article Learner (`learn.go`), persisted state (`state.go`) |
 | `internal/fetch` | the only way out to the network: the budget (`budget.go`), redirects one hop at a time, the request log, challenge and rate-limit detection |
 | `internal/page` | parsing: links, feeds and sitemaps, article metadata and dates, main text, URL templates, is-it-an-article |
-| `internal/measure` | the measurement rules shared by the crawler, `cmd/report` and the dashboards: publish time, article class, coverage |
-| `cmd/report` | offline summary of a run directory; it re-checks budget compliance independently |
+| `internal/measure` | the measurement rules shared by the crawler and the dashboards: publish time, article class, coverage |
 | `cmd/provision` | dashboards as code |
-| `cmd/classeval`, `cmd/linkaudit`, `cmd/prefetch` | development tools: replay recorded runs through the classifier, audit link extraction, fill a dev cache (never used by a scored run) |
 
 **One worker per site, one request at a time.** A site's budget is a few
 requests a minute, so concurrency within a site buys nothing. What matters is
@@ -108,19 +103,18 @@ place.
   `If-Modified-Since`.
 - **Challenges** (429/503, WAF or Cloudflare pages) put the whole site in a
   cool-off: 30 s, doubling to 15 min, honouring `Retry-After`.
-- **Proof:** `requests.jsonl` logs every request with its grant time.
-  `cmd/report` re-checks spacing in setup and the 60 s window in steady state,
-  per site (the `budget` column).
+- **Proof:** `requests.jsonl` (and the `crawler_requests` stream) logs every
+  request with its grant time, so spacing and the 60 s window can be re-checked.
 
 ## Measuring itself
 
 | question | measure | where |
 |---|---|---|
-| how fast? | **delay** = discovered − published, for articles published after the run started (p50/p90 per site and per source kind) | `delay_s`, report, dashboards |
+| how fast? | **delay** = discovered − published, for articles published after the run started (p50/p90 per site and per source kind) | `delay_s`, dashboards |
 | how fast *could* it be? | the best source's poll interval: the floor the budget allows. When p50 is close to it, the site is budget-bound | `home_poll_interval_s`, sources `budget_share_pct` |
-| how complete? | **coverage** by capture–recapture between the two sources sharing the most new articles; **late %** (found > 30 min after publication); **single-source %** | `coverage_pct`, `late`, report, *Coverage per site* |
+| how complete? | **coverage** by capture–recapture between the two sources sharing the most new articles; **late %** (found > 30 min after publication); **single-source %** | `coverage_pct`, `late`, *Coverage per site* |
 | does it only count new articles? | each article is classed `new` / `resurfaced` / `startup` / `future` / `unknown` from a publish time resolved from JSON-LD, meta, `<time>`, URL and text, with the time zone inferred from the page, locale or TLD | `class`, `published_source`, `published_zone` |
-| within budget? | independent re-check of `requests.jsonl` | report `budget` column |
+| within budget? | every request logged with its grant time | `requests.jsonl`, `crawler_requests` |
 
 The delay depends on the publish time the site itself writes, which can be
 wrong. `future` catches times in the future (a time-zone bug or a scheduled
@@ -148,7 +142,7 @@ the same site are not independent samples. Both are explained in METRICS.md.
 
 The task judges one continuous run that is improved in place. A deploy
 restarts the process but not the run:
-- `data/runs/current` names the run and `run.json` keeps its start.
+- `data/start.json` keeps its start; an empty `data/` starts over.
 - Each worker reloads `state/<site>.json`. That file holds everything it
   learned: seen URLs and which sources showed them, sources and their
   statistics, Learner verdicts, discovery progress, and queues.
@@ -170,7 +164,7 @@ State comes only from the run's own requests, as the rules require.
   and does not change the discovery time, so article fetches never delay polls.
 - **A learned scheduler over fixed intervals.** Rate × staleness × first share
   spends polls where new articles are waiting *and* appear first.
-- **OpenObserve plus JSONL.** Every record is in a file in the run directory
+- **OpenObserve plus JSONL.** Every record is in a file in the data directory
   (the source of truth, replayable offline) and in OpenObserve for SQL
   dashboards. Dashboards are code (`cmd/provision`), so they survive redeploys.
 
@@ -180,9 +174,9 @@ State comes only from the run's own requests, as the rules require.
   carry publish times and often show articles before the homepage.
 - *Speeding up or slowing down per source (×0.7 / ×1.3)* was replaced by the
   expected-gain scheduler, which always uses the full budget.
-- *A hand-written URL blocklist* (`blocklist.txt`: eastmoney quote and data
-  pages) came first. The Learner now learns the same thing from fetched pages,
-  with no site rules. `cmd/classeval` replays recorded runs to check it.
+- *A hand-written URL blocklist* (eastmoney quote and data pages) came first.
+  It was removed: the Learner learns the same thing from fetched pages, with
+  no site rules.
 - *A Prometheus `/metrics` and `/status` page* were planned. They were replaced by
   OpenObserve streams, so logs, requests, articles and stats live in one queryable
   place.
@@ -191,8 +185,6 @@ State comes only from the run's own requests, as the rules require.
 - **Remove the last hand-set rules.**
   - Apply robots.txt `Crawl-delay` automatically: it is parsed and logged, but
     not applied. Today zaobao's comes from `sites.yaml`.
-  - Retire `blocklist.txt` once `classeval` confirms the Learner alone gives
-    the same verdicts.
 - **Stop fetching startup articles in steady state.** They never count, yet in
   steady state they take one request in three until the backlog is drained.
   They should be fetched in setup only, or capped.
@@ -224,7 +216,7 @@ State comes only from the run's own requests, as the rules require.
 
 ## The site list and the budget
 
-> TODO: fill in from `cmd/report` on the live run: per site, the measured
+> TODO: fill in from the dashboards on the live run: per site, the measured
 > delay p50/p90, the best source's poll interval, coverage, and late %.
 
 **Budget asks.** Article fetches share the poll budget, because the parsed

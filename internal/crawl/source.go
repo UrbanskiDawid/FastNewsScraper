@@ -198,10 +198,6 @@ func (w *Worker) ingest(s *Source, items []found, now time.Time) (queued int) {
 		startup := baseline && s.Kind == KindHome
 		sg := &sighting{src: s, at: now, baseline: baseline && !datedNew, sources: 1}
 		w.seen[k] = sg
-		if w.cfg.Blocklist.Blocked(u) {
-			w.blocked++
-			continue
-		}
 		if w.learn.Skip(u, it.title) {
 			w.skip(u)
 			continue
@@ -407,7 +403,6 @@ func (w *Worker) extract(kind string, resp *fetch.Response) []found {
 // crawler_source_stats, see METRICS.md).
 type SourceStats struct {
 	Time           time.Time `json:"time"`
-	RunID          string    `json:"run_id,omitempty"`
 	Site           string    `json:"site"`
 	Kind           string    `json:"kind"`
 	URL            string    `json:"url"`
@@ -451,7 +446,7 @@ func (w *Worker) sourceStats(now time.Time, best *Source) {
 			}
 		}
 		st := SourceStats{
-			Time: now, RunID: w.cfg.RunID, Site: w.site.Domain, Kind: s.Kind, URL: s.URL, Origin: s.Origin,
+			Time: now, Site: w.site.Domain, Kind: s.Kind, URL: s.URL, Origin: s.Origin,
 			State: s.State, Best: s == best, Polls: s.Polls, PollsLast10m: n,
 			Errors: s.Errs, ErrorsInRow: s.ErrsInRow, LastError: s.LastErr, Items: s.Items,
 			NewTotal: s.NewTotal, Seconds: s.Seconds, Stale: s.Stale, FirstShare: s.FirstShare(),

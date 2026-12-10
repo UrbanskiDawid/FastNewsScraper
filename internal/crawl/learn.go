@@ -17,7 +17,7 @@ type templateStats struct {
 	skipped               int // links skipped since the last probe
 }
 
-// Learner thresholds, tuned on the recorded runs (cmd/classeval).
+// Learner thresholds, tuned on recorded runs.
 var (
 	// BlockAfter is how many fetched pages, none of them an article, block a template.
 	BlockAfter = 5

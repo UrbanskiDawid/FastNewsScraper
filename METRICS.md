@@ -5,17 +5,15 @@ dashboards. The goal (see DESIGN.md) decides what matters: **find new articles
 as fast as possible, miss as few as possible, and use each site's request budget
 fully without ever going over it.**
 
-Every record is written twice: to a JSONL file in the run directory
-(`data/runs/<run_id>/`) and to an OpenObserve stream (org `default`). The rules
+Every record is written twice: to a JSONL file in the data directory
+(`data/`) and to an OpenObserve stream (org `default`). The rules
 that turn raw records into numbers live in one place, `internal/measure`, and
-are shared by the crawler, `cmd/report` and the dashboards.
+are shared by the crawler and the dashboards.
 
-`run_id` is the UTC start time of the run (`20261210-042550`), which is also the
-run directory's name. **A restart continues the run**: `data/runs/current` names
-it, `run.json` keeps its start time, and each worker reloads what it learned from
-`state/<site>.json` (see *Run continuity* below). Only `crawler -new-run` (or
-`deploy.sh --new-run`) starts a new run with a new baseline. Runs never overlap
-in time, so a dashboard's time range also selects the run.
+**A restart continues the run**: `start.json` keeps the start time, and each
+worker reloads what it learned from `state/<site>.json` (see *Run continuity*
+below). Only an empty data directory starts over with a new baseline. Dashboards
+select data by their time range.
 
 ## Streams
 
@@ -26,7 +24,6 @@ This is the budget audit: each row is one request counted against the site.
 | field | type | meaning |
 |---|---|---|
 | `time` | time | when the site's budget granted the request; spacing is measured from this |
-| `run_id` | string | run |
 | `site` | string | site (registrable domain; covers its subdomains) |
 | `kind` | string | source polls: `home`, `section`, `feed`, `sitemap`; `discover` (probing a candidate source: robots.txt, a feed or sitemap path, a section page); `article` (article fetch) |
 | `hop` | int | 0 = the URL asked for; 1, 2… = redirect hops |
@@ -45,7 +42,7 @@ fetched too, with requests nothing new needs, and reported with
 
 | field | type | meaning |
 |---|---|---|
-| `run_id`, `site`, `url` | string | |
+| `site`, `url` | string | |
 | `source` | string | the source (homepage, section page, feed or sitemap) that showed the link **first** |
 | `source_kind` | string | its kind: `home`, `section`, `feed`, `sitemap` |
 | `seen_by` | int | how many sources had shown the link by the time it was fetched |
@@ -73,7 +70,7 @@ State that individual requests and articles cannot show.
 
 | field | type | meaning |
 |---|---|---|
-| `time`, `run_id`, `site`, `phase`, `rpm_limit` | | |
+| `time`, `site`, `phase`, `rpm_limit` | | |
 | `budget_used_total` | int | requests granted since the run started |
 | `requests_last_min` | int | requests granted in the last 60 s |
 | `budget_util_pct` | float | `requests_last_min ÷ allowed per minute × 100`; allowed = 60 in setup, `rpm_limit` in steady state |
@@ -82,7 +79,6 @@ State that individual requests and articles cannot show.
 | `backlog_len` | int | startup articles not fetched yet |
 | `home_polls` | int | successful homepage polls |
 | `new_links_total` | int | article links found after the baseline |
-| `blocked_links_total` | int | article-looking links skipped because they match `blocklist.txt` |
 | `skipped_links_total` | int | article-looking links not fetched because every fetched page of their URL template was `not_article` (see "Is it an article?") |
 | `blocked_templates` | int | URL templates currently blocked that way |
 | `home_poll_interval_s` | float | seconds between homepage polls (moving average, weight 0.2 on the newest) |
@@ -108,7 +104,7 @@ scheduler acts on (see *Sources and the scheduler* below).
 
 | field | type | meaning |
 |---|---|---|
-| `time`, `run_id`, `site` | | |
+| `time`, `site` | | |
 | `kind`, `url` | string | `home`, `section`, `feed` or `sitemap`; its address (after redirects) |
 | `origin` | string | how it was found: `domain`, `link-alternate` (`<head>` of the homepage), `homepage-link`, `feed-directory`, `robots`, `sitemap-index`, `guess`, `homepage-nav` |
 | `state` | string | `active` (scheduled by score) or `dropped` (5 failures in a row; re-checked at 6× the exploration interval, back on the first good answer) |
@@ -256,7 +252,7 @@ article sooner than the next poll after it appears. If a site's delay p50 is
 close to the interval between polls of its `best_source` (60 ÷ rpm ÷ its
 `budget_share_pct`), the site is budget-bound and more budget would lower the
 delay. That is the case to make when asking for more budget. Delay per source
-kind: `cmd/report` (sources section) and *New articles by source kind*.
+kind: *New articles by source kind*.
 
 ### Budget
 - **Utilisation** = `budget_util_pct` (above). In steady state it should stay
@@ -264,8 +260,8 @@ kind: `cmd/report` (sources section) and *New articles by source kind*.
   request is time a new article could have been found. Persistently below ~90 %
   means wasted budget.
 - **Compliance**: the transport enforces it (≥ 1 s between requests in setup;
-  ≥ 60/rpm s and at most `rpm` requests in any 60 s window after). `cmd/report`
-  re-checks `requests.jsonl` independently (`budget` column).
+  ≥ 60/rpm s and at most `rpm` requests in any 60 s window after). Every grant
+  is in `requests.jsonl`, so it can be re-checked independently.
 - **Where it goes**: requests by `kind` and `hop > 0`. Redirect hops are pure
   waste; the worker polls the redirect target after the first poll, so they
   should stop after the first minute.
@@ -322,8 +318,7 @@ the HTML gives too little, the long prose strings under
 ### Run continuity
 The task judges one continuous run that is improved in place. A restart
 (deploy, crash) therefore continues the run:
-- `data/runs/current` → the run directory; `run.json` holds `run_id` and
-  `run_start`. The setup phase stays the first 10 min **of the run**: a restart
+- `data/start.json` holds the start time. The setup phase stays the first 10 min **of the run**: a restart
   never gets a new 1 req/s phase.
 - Each worker writes `state/<site>.json` every 30 s and when it stops: the URLs
   seen (with which sources showed them), every source and what was learned
@@ -331,11 +326,10 @@ The task judges one continuous run that is improved in place. A restart
   discovery progress, the article queue and backlog, and the cool-off. A
   restarted worker does not baseline again: links that appeared while it was
   down are new.
-- Budget: the restarted process reads the last minute of the run's
+- Budget: the restarted process reads the last minute of
   `requests.jsonl` and seeds each site's rolling window with it, then waits a
   full interval (60/rpm s) before the first request, which covers a request
-  in flight when the old process died. `cmd/report` checks the limit across
-  the restart like anywhere else.
+  in flight when the old process died.
 - Logged as `run continued` and `state restored` (per site: `seen`, `sources`,
   `queue`, `backlog`). An unreadable state file is logged
   (`state not loaded, starting fresh`) and that site starts over.
@@ -393,7 +387,7 @@ last 3 hours; refresh every 60 s.
   is expired yet. Expect a few MB per busy site per day.
 - A link that appears on a source *during* its baseline fetch, and on no other
   source first, is taken as old unless the feed dates it after the run start.
-- A new run (`-new-run`) starts a new baseline, so its first minutes show
+- Starting over (an empty data directory) gives a new baseline, so its first minutes show
   `resurfaced` articles that the previous run had already seen.
 - OpenObserve stamps rows with ingestion time (`_timestamp`), normally within
   1 s of the event; after an OpenObserve outage, retried rows carry the time they
@@ -423,6 +417,5 @@ template were all `not_article`, its other links are no longer fetched
 (`skipped_links_total`). The exceptions are links shown with a headline, and
 one link in 20, which is fetched as a probe; a single `article` verdict
 unblocks the template. Skipping more than 15% of a site's links logs a warning.
-`cmd/classeval` replays recorded runs through all of this offline. On the
-runs of 10 Dec 2026 it skipped 2% of links, all of them eastmoney quote and
+On the runs of 10 Dec 2026 it skipped 2% of links, all of them eastmoney quote and
 app pages, and no article.

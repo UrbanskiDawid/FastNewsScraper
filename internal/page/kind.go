@@ -38,7 +38,7 @@ type Evidence struct {
 	Shared func(part string) bool
 }
 
-// Thresholds, tuned on the recorded runs (cmd/classeval).
+// Thresholds, tuned on recorded runs.
 var (
 	// MinProps is how many of P2-P5 make a page without P1 an article.
 	MinProps = 2

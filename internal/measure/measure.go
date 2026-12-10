@@ -389,14 +389,5 @@ func Classify(p Published, discovered, runStart time.Time) (class string, delay 
 	}
 }
 
-// LegacyPublished reads a record written before published_source existed:
-// the raw value, zoned only.
-func LegacyPublished(raw string) Published {
-	if t, ok := ParseTime(raw); ok {
-		return Published{At: t, Source: page.SrcMeta, Raw: raw, Zoned: true}
-	}
-	return Published{Source: SrcFetched}
-}
-
 // URLDated reports whether an article URL carries its publish day.
 func URLDated(rawURL string) bool { return len(urlDates(rawURL)) > 0 }
