@@ -95,7 +95,7 @@ func TestStartupArticlesReportedButNotNew(t *testing.T) {
 	tr := &seqHome{pages: []string{links("a1", "a2", "a3"), links("a1", "a2", "a3", "n1")}}
 	var got []Record
 	// Steady state from the start: the backlog gets every third request.
-	w := New(sites.Site{Domain: "example.com", RPM: 60}, Config{Transport: tr,
+	w := New(sites.Site{Domain: "example.com", RPM: 60}, Config{Transport: tr, NoDiscovery: true,
 		SetupUntil: time.Now().Add(-time.Second), RunStart: time.Now(), Emit: func(r Record) { got = append(got, r) }})
 	ctx := fetch.WithBudget(context.Background(), w.budget)
 	for range 9 {

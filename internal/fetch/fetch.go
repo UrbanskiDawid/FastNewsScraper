@@ -44,7 +44,7 @@ type RequestLog struct {
 	Time     time.Time `json:"time"` // when the budget granted the request
 	RunID    string    `json:"run_id,omitempty"`
 	Site     string    `json:"site"`
-	Kind     string    `json:"kind,omitempty"` // home, article, ...
+	Kind     string    `json:"kind,omitempty"` // home, section, feed, sitemap (source polls), discover (probing a candidate source), article
 	Hop      int       `json:"hop"`            // 0 = the request asked for, 1+ = redirect hops
 	Phase    string    `json:"phase"`          // setup or steady
 	RPMLimit int       `json:"rpm_limit"`      // the site's steady-state limit at the time
@@ -133,7 +133,15 @@ func (h *HTTP) roundTrip(ctx context.Context, url string) (*http.Response, []byt
 		return nil, nil, err
 	}
 	req.Header.Set("User-Agent", h.UserAgent)
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/rss+xml,application/atom+xml,application/xml;q=0.9,*/*;q=0.8")
+	if v, ok := ctx.Value(validatorsKey{}).(Validators); ok {
+		if v.ETag != "" {
+			req.Header.Set("If-None-Match", v.ETag)
+		}
+		if v.LastModified != "" {
+			req.Header.Set("If-Modified-Since", v.LastModified)
+		}
+	}
 	resp, err := h.Client.Do(req)
 	if err != nil {
 		return nil, nil, err
@@ -162,4 +170,20 @@ func (h *HTTP) log(ctx context.Context, b *Budget, hop int, url string, resp *ht
 		l.Error = err.Error()
 	}
 	h.Log(l)
+}
+
+// Validators make a request conditional: a source that has not changed
+// answers 304 with no body. It still costs a request, but a small one.
+type Validators struct {
+	ETag, LastModified string
+}
+
+type validatorsKey struct{}
+
+// WithValidators sends If-None-Match / If-Modified-Since with the request.
+func WithValidators(ctx context.Context, v Validators) context.Context {
+	if v == (Validators{}) {
+		return ctx
+	}
+	return context.WithValue(ctx, validatorsKey{}, v)
 }

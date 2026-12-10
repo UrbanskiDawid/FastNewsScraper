@@ -1,5 +1,7 @@
-// Package crawl holds the per-site worker: it polls the site's homepage for
-// article links, fetches each new article and emits it, spending no more
+// Package crawl holds the per-site worker. It finds the site's sources by
+// itself (homepage, feeds, sitemaps, section pages: discover.go), polls
+// them, learns which one shows new articles first and moves its polls there
+// (source.go), then fetches each new article and emits it, spending no more
 // than the site's request budget.
 package crawl
 
@@ -23,8 +25,10 @@ type Record struct {
 	RunID        string    `json:"run_id,omitempty"`
 	Site         string    `json:"site"`
 	URL          string    `json:"url"`
-	Source       string    `json:"source"`   // page the link was found on
-	Baseline     bool      `json:"baseline"` // on the first poll: existed before the run; reported (class startup), does not count
+	Source       string    `json:"source"`      // the source (page, feed, sitemap) the link was first found on
+	SourceKind   string    `json:"source_kind"` // its kind: home, section, feed or sitemap
+	SeenBy       int       `json:"seen_by"`     // how many sources had shown the link by the time it was fetched
+	Baseline     bool      `json:"baseline"`    // on the first poll: existed before the run; reported (class startup), does not count
 	DiscoveredAt time.Time `json:"discovered_at"`
 	FetchedAt    time.Time `json:"fetched_at,omitzero"`
 	Status       int       `json:"status,omitempty"`
@@ -85,14 +89,21 @@ type SiteStats struct {
 	ArticlesUnknown   int       `json:"articles_unknown"`
 	ArticlesFuture    int       `json:"articles_future"`
 	ArticlesStartup   int       `json:"articles_startup"` // class startup: on the homepage when the run began
+	SourcesActive     int       `json:"sources_active"`   // sources polled by score (dropped ones excluded)
+	SourcesTotal      int       `json:"sources_total"`
+	BestSource        string    `json:"best_source"`      // the source that shows articles first most often (empty until known)
+	BestSourceKind    string    `json:"best_source_kind"` // its kind
+	DiscoverProbes    int       `json:"discover_probes"`  // requests spent probing candidate sources
 }
 
 type pending struct {
-	url, source  string
-	anchor       string // the link's text on the homepage
-	baseline     bool
-	discoveredAt time.Time
-	challenged   int // times the fetch hit a challenge; dropped after maxChallenged
+	url, source   string
+	sourceKind    string
+	feedPublished string // publish time the feed or sitemap gave (RFC 3339); "" if none
+	anchor        string // the link's text on the homepage
+	baseline      bool
+	discoveredAt  time.Time
+	challenged    int // times the fetch hit a challenge; dropped after maxChallenged
 }
 
 // maxChallenged: an article that answered a challenge this often is skipped.
@@ -119,6 +130,11 @@ type Config struct {
 	// (default 30s), from the worker's goroutine.
 	Stats      func(SiteStats)
 	StatsEvery time.Duration
+	// SourceStats, if set, gets a SourceStats snapshot per source with
+	// every SiteStats.
+	SourceStats func(SourceStats)
+	// NoDiscovery polls the homepage only (tests).
+	NoDiscovery bool
 }
 
 // Worker crawls one site. Create with New, start with Run, change the site
@@ -132,7 +148,13 @@ type Worker struct {
 	homeOK bool   // home has answered at least once
 	tries  int    // homepage candidates tried while none answers
 
-	seen     map[string]bool
+	seen     map[string]*sighting // by page.Key: the first sighting of every article URL
+	srcs     []*Source            // every source; srcs[0] is the homepage
+	homeSrc  *Source
+	disc     *discovery // nil: discovery off
+	turn     int        // requests made, for the discovery share
+	recent   []time.Time
+	bestURL  string // the best source last reported
 	learn    *Learner
 	queue    []pending // new article fetches; newest discovery last, taken first
 	backlog  []pending // baseline article fetches: only with requests nothing new needs
@@ -198,6 +220,11 @@ func backoff(strikes int) time.Duration {
 func New(s sites.Site, cfg Config) *Worker {
 	w := newWorker(s, cfg)
 	w.budget.SetCrawlDelay(crawlDelay(s))
+	w.homeSrc = newSource(KindHome, w.home, "domain", time.Now())
+	w.srcs = []*Source{w.homeSrc}
+	if !cfg.NoDiscovery {
+		w.disc = newDiscovery()
+	}
 	return w
 }
 
@@ -212,7 +239,7 @@ func newWorker(s sites.Site, cfg Config) *Worker {
 		update:  make(chan sites.Site, 1),
 		budget:  fetch.NewBudget(s.Domain, s.RPM, cfg.SetupUntil),
 		home:    "https://" + s.Domain + "/",
-		seen:    map[string]bool{},
+		seen:    map[string]*sighting{},
 		learn:   NewLearner(),
 		classes: map[string]int{},
 
@@ -276,18 +303,33 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
-// step spends exactly one request. The homepage gets every other request
-// while new articles wait: finding a link is what sets the discovery time,
-// fetching the article only fills in the details. With nothing new waiting,
-// the baseline backlog (articles already on the homepage at the start, so
-// the run reports something at once) gets the requests the homepage can
-// spare: every other one in setup, every third in steady state.
+// step spends exactly one request:
+//   - while candidate sources wait (discovery), every third request probes one;
+//   - while new articles wait, sources get every other request: finding a
+//     link is what sets the discovery time, fetching the article only fills
+//     in the details;
+//   - with nothing new waiting, the baseline backlog (articles already on the
+//     homepage at the start, so the run reports something at once) gets the
+//     requests the sources can spare: every other one in setup, every third
+//     in steady state.
+//
+// Every source poll goes to the source pick chooses.
 func (w *Worker) step(ctx context.Context) {
+	now := time.Now()
+	w.turn++
+	w.recent = append(w.recent, now)
+	for len(w.recent) > 0 && now.Sub(w.recent[0]) > 10*time.Minute {
+		w.recent = w.recent[1:]
+	}
+	if w.turn%3 == 0 && w.homeSrc.Baselined && w.discoveryDue(now) {
+		w.probe(ctx, w.disc.next())
+		return
+	}
 	if len(w.queue) > 0 {
 		w.idle = 0
 		if !w.lastHome {
 			w.lastHome = true
-			w.pollHome(ctx)
+			w.poll(ctx, now)
 			return
 		}
 		w.lastHome = false
@@ -305,6 +347,15 @@ func (w *Worker) step(ctx context.Context) {
 		return
 	}
 	w.lastHome = true
+	w.poll(ctx, now)
+}
+
+// poll polls the source pick chooses.
+func (w *Worker) poll(ctx context.Context, now time.Time) {
+	if s := w.pick(now); s != w.homeSrc {
+		w.pollSource(ctx, s)
+		return
+	}
 	w.pollHome(ctx)
 }
 
@@ -317,11 +368,15 @@ func pop(q *[]pending) pending {
 
 func (w *Worker) pollHome(ctx context.Context) {
 	home := w.home
-	resp, err := w.cfg.Transport.Get(fetch.WithKind(ctx, "home"), home)
+	start := time.Now()
+	w.homeSrc.begin(start)
+	defer func() { w.homeSrc.URL = w.home }()
+	resp, err := w.cfg.Transport.Get(fetch.WithKind(ctx, KindHome), home)
 	if ctx.Err() != nil {
 		return
 	}
 	now := time.Now()
+	w.homeSrc.cost(float64(now.Sub(start).Milliseconds()))
 	if !w.lastPoll.IsZero() {
 		gap := now.Sub(w.lastPoll).Seconds()
 		if w.pollInterval == 0 {
@@ -333,13 +388,19 @@ func (w *Worker) pollHome(ctx context.Context) {
 	w.lastPoll = now
 	// Also on failed polls: a site stuck behind a bot wall finds nothing either.
 	defer func() { w.checkStale(now); w.updateHealth(now) }()
-	if _, challenged := w.observe(resp, err, true, now); challenged {
+	if why, challenged := w.observe(resp, err, true, now); challenged {
 		w.homeErrs++
 		w.homeProblem = "challenged" // the health reason comes from the streak (see health)
+		w.homeSrc.fail(w.site.Domain, "challenged: "+why)
 		return
 	}
 	if err != nil || resp.Status != 200 {
 		w.homeErrs++
+		if err != nil {
+			w.homeSrc.fail(w.site.Domain, err.Error())
+		} else {
+			w.homeSrc.fail(w.site.Domain, fmt.Sprintf("status %d", resp.Status))
+		}
 	}
 	if err != nil {
 		if !w.homeOK {
@@ -369,9 +430,11 @@ func (w *Worker) pollHome(ctx context.Context) {
 	}
 	w.homeOK = true
 	w.homeErrs = 0
+	w.homeSrc.ok(w.site.Domain)
 	baseline := w.polls == 0
 	w.polls++
-	links := page.ArticleLinks(resp.FinalURL, w.site.Domain, resp.Body, resp.Header.Get("Content-Type"))
+	w.fromHomepage(resp)
+	links := w.extract(KindHome, resp)
 	w.homeProblem = ""
 	if len(links) == 0 {
 		w.homeProblem = "no article links on homepage"
@@ -381,40 +444,12 @@ func (w *Worker) pollHome(ctx context.Context) {
 		slog.Error("no article links on homepage", "site", w.site.Domain, "url", resp.FinalURL,
 			"bytes", len(resp.Body), "links", len(page.Links(resp.FinalURL, resp.Body, resp.Header.Get("Content-Type"))))
 	}
-	found := 0
-	// Links near the top of a homepage tend to be newest; queue them last
-	// so they are fetched first.
-	for i := len(links) - 1; i >= 0; i-- {
-		u := links[i].URL
-		if w.seen[u] {
-			continue
-		}
-		w.seen[u] = true
-		if w.cfg.Blocklist.Blocked(u) {
-			w.blocked++
-			continue
-		}
-		if w.learn.Skip(u, links[i].Text) {
-			w.skip(u)
-			continue
-		}
-		found++
-		p := pending{url: u, anchor: links[i].Text, source: home, baseline: baseline, discoveredAt: now}
-		if baseline {
-			w.backlog = append(w.backlog, p)
-			continue
-		}
-		w.queue = append(w.queue, p)
-		w.newLinks++
-		slog.Info("new article", "site", w.site.Domain, "url", u)
-	}
+	w.homeSrc.URL = w.home
+	found := w.ingest(w.homeSrc, links, now)
 	if found > 0 && w.cfg.Snapshot != nil {
 		if err := w.cfg.Snapshot(resp); err != nil {
 			slog.Warn("snapshot", "site", w.site.Domain, "err", err)
 		}
-	}
-	if found > 0 {
-		w.lastNewLink = now
 	}
 	if baseline {
 		slog.Info("baseline", "site", w.site.Domain, "links", len(links), "articles", found)
@@ -440,7 +475,11 @@ func (w *Worker) checkStale(now time.Time) {
 }
 
 func (w *Worker) fetchArticle(ctx context.Context, p pending) {
-	r := Record{RunID: w.cfg.RunID, Site: w.site.Domain, URL: p.url, Source: p.source, Baseline: p.baseline, DiscoveredAt: p.discoveredAt}
+	r := Record{RunID: w.cfg.RunID, Site: w.site.Domain, URL: p.url, Source: p.source, SourceKind: p.sourceKind,
+		Baseline: p.baseline, DiscoveredAt: p.discoveredAt}
+	if sg := w.seen[page.Key(p.url)]; sg != nil {
+		r.SeenBy = sg.sources
+	}
 	if w.cfg.Blocklist.Blocked(p.url) {
 		return // queued before the blocklist changed: spend nothing on it
 	}
@@ -472,6 +511,9 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 			r.Template = page.Template(p.url)
 			r.Kind, r.Props = w.learn.Classify(p.url, r.Article, page.Evidence{Anchor: p.anchor, URLDated: measure.URLDated(p.url)})
 		}
+	}
+	if p.feedPublished != "" {
+		r.Dates = append(r.Dates, page.Date{Source: measure.SrcFeed, Key: p.sourceKind, Value: p.feedPublished})
 	}
 	w.resolvePublished(&r)
 	w.derive(&r)
@@ -661,7 +703,27 @@ func (w *Worker) maybeStats() {
 		ArticlesUnknown:   w.classes[measure.ClassUnknown],
 		ArticlesFuture:    w.classes[measure.ClassFuture],
 		ArticlesStartup:   w.classes[measure.ClassStartup],
+		SourcesTotal:      len(w.srcs),
 	}
+	for _, src := range w.srcs {
+		if src.State == StateActive {
+			s.SourcesActive++
+		}
+	}
+	if w.disc != nil {
+		s.DiscoverProbes = w.disc.total
+	}
+	best := w.bestSource()
+	if best != nil {
+		s.BestSource, s.BestSourceKind = best.URL, best.Kind
+		if best.URL != w.bestURL {
+			slog.Info("best source changed", "site", w.site.Domain, "from", w.bestURL, "to", best.URL, "kind", best.Kind,
+				"first_share", fmt.Sprintf("%.2f", best.FirstShare()), "rate_per_h", fmt.Sprintf("%.1f", best.Rate()),
+				"lead_s", int(best.LeadS))
+			w.bestURL = best.URL
+		}
+	}
+	w.sourceStats(now, best)
 	allowed := float64(s.RPMLimit)
 	if s.Phase == "setup" {
 		allowed = 60

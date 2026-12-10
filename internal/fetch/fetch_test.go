@@ -97,3 +97,25 @@ func TestRedirectHopsSpendBudget(t *testing.T) {
 		t.Fatalf("loop used = %d, want %d", b2.Used(), maxRedirects)
 	}
 }
+
+func TestConditionalGet(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == `"v1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"v1"`)
+		w.Write([]byte("<rss/>"))
+	}))
+	defer srv.Close()
+	h := NewHTTP()
+	ctx := WithBudget(context.Background(), NewBudget("x", 6000, time.Time{}))
+	r1, err := h.Get(ctx, srv.URL)
+	if err != nil || r1.Status != 200 {
+		t.Fatalf("first: %v %v", r1, err)
+	}
+	r2, err := h.Get(WithValidators(ctx, Validators{ETag: r1.Header.Get("ETag")}), srv.URL)
+	if err != nil || r2.Status != 304 {
+		t.Fatalf("second: %v %v, want 304", r2, err)
+	}
+}

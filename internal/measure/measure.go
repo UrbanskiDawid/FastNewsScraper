@@ -37,12 +37,14 @@ const (
 	SrcURL     = "url"     // a full timestamp in the URL (eastmoney /news/20261210105145…)
 	SrcURLDay  = "url_day" // only a day in the URL (/2026/12/10/, t20261210): day precision
 	SrcFetched = "fetched" // fallback: no usable date anywhere, published_at = fetch time
+	SrcFeed    = "feed"    // the publish time a feed or sitemap gave for the link (zoned)
 )
 
 // rank orders the sources: the first candidate that yields a sane time wins.
 // Structured data beats markup beats URL beats free text; a modified time is
-// only an upper bound and comes last.
-var rank = []string{page.SrcJSONLD, page.SrcMeta, page.SrcTimePub, SrcURL, page.SrcTime, page.SrcText, SrcURLDay, page.SrcModified}
+// only an upper bound and comes last. The feed's own time for the link comes
+// right after the page's structured data.
+var rank = []string{page.SrcJSONLD, page.SrcMeta, SrcFeed, page.SrcTimePub, SrcURL, page.SrcTime, page.SrcText, SrcURLDay, page.SrcModified}
 
 // Published is a resolved publish time.
 type Published struct {

@@ -25,12 +25,12 @@ This is the budget audit: each row is one request counted against the site.
 | `time` | time | when the site's budget granted the request; spacing is measured from this |
 | `run_id` | string | run |
 | `site` | string | site (registrable domain; covers its subdomains) |
-| `kind` | string | `home` (homepage poll) or `article` (article fetch) |
+| `kind` | string | source polls: `home`, `section`, `feed`, `sitemap`; `discover` (probing a candidate source: robots.txt, a feed or sitemap path, a section page); `article` (article fetch) |
 | `hop` | int | 0 = the URL asked for; 1, 2… = redirect hops |
 | `phase` | string | `setup` (first 10 min, 1 req/s) or `steady` (site's rpm) |
 | `rpm_limit` | int | the site's steady-state limit at the time |
 | `url` | string | URL of this hop |
-| `status` | int | HTTP status; absent = network error or timeout (shown as 0) |
+| `status` | int | HTTP status; absent = network error or timeout (shown as 0). `304` = a feed or sitemap polled with `If-None-Match` / `If-Modified-Since` had not changed (counts as ok) |
 | `bytes`, `ms` | int | body size; time from grant to body read |
 | `error` | string | transport error |
 
@@ -43,12 +43,14 @@ fetched too, with requests nothing new needs, and reported with
 | field | type | meaning |
 |---|---|---|
 | `run_id`, `site`, `url` | string | |
-| `source` | string | page the link was found on (homepage today) |
+| `source` | string | the source (homepage, section page, feed or sitemap) that showed the link **first** |
+| `source_kind` | string | its kind: `home`, `section`, `feed`, `sitemap` |
+| `seen_by` | int | how many sources had shown the link by the time it was fetched |
 | `discovered_at` | time | **when the link was first seen**: the discovery time |
 | `fetched_at`, `status`, `error` | | the article fetch |
 | `canonical`, `title`, `description` | string | from `<head>` |
 | `published`, `modified` | string | publish/modify time exactly as the page (or URL) writes it |
-| `published_source` | string | where `published_at` came from (see *Publish time* below): `jsonld`, `meta`, `time_pub`, `url`, `time`, `text`, `url_day`, `modified`, or `fetched` = fallback |
+| `published_source` | string | where `published_at` came from (see *Publish time* below): `jsonld`, `meta`, `feed` (the time the feed or sitemap gave for the link, used when the page's own structured data has none), `time_pub`, `url`, `time`, `text`, `url_day`, `modified`, or `fetched` = fallback |
 | `published_zone` | string | set when the value had no zone: where the zone came from (`page`, `tz`, `locale`, `tld`) |
 | `published_day` | bool | only the day is known (`url_day`, or a bare date); `published_at` is that day's start |
 | `social_*` | string | Open Graph and Twitter card tags (`social_og_title`, …) |
@@ -86,10 +88,49 @@ State that individual requests and articles cannot show.
 | `health_reason` | string | `ok`; `homepage ok, waiting for the first new article` (starting); or the failed check: `challenged (status 202 challenge page), backing off 2m0s, 3 in a row` (checked first: any challenge on the homepage **or an article** makes the worker unhealthy until the site answers 200 again), `homepage unreachable`, `homepage status 202`, `no article links on homepage`, `no new articles for N min`, `no homepage poll yet` |
 | `home_url` | string | address being polled (after redirects / fallbacks) |
 | `articles_new`, `articles_resurfaced`, `articles_unknown`, `articles_future`, `articles_startup` | int | running totals by class |
+| `sources_active`, `sources_total` | int | sources the worker polls by score / has found (dropped ones are only re-checked now and then) |
+| `best_source`, `best_source_kind` | string | the source it counts on now: highest `rate_per_h × first_share` among those polled ≥ 3 times; empty while learning |
+| `discover_probes` | int | requests spent probing candidate sources since the start |
+
+### `crawler_source_stats` — one snapshot per source every 30 s (`sources.jsonl`)
+What the worker has learned about each of a site's sources: the numbers its
+scheduler acts on (see *Sources and the scheduler* below).
+
+| field | type | meaning |
+|---|---|---|
+| `time`, `run_id`, `site` | | |
+| `kind`, `url` | string | `home`, `section`, `feed` or `sitemap`; its address (after redirects) |
+| `origin` | string | how it was found: `domain`, `link-alternate` (`<head>` of the homepage), `homepage-link`, `feed-directory`, `robots`, `sitemap-index`, `guess`, `homepage-nav` |
+| `state` | string | `active` (scheduled by score) or `dropped` (5 failures in a row; re-checked at 6× the exploration interval, back on the first good answer) |
+| `best` | bool | it is the site's `best_source` now |
+| `polls`, `polls_last_10m` | int | polls since it was found / in the last 10 min |
+| `budget_share_pct` | float | its polls ÷ all the site's requests in the last 10 min |
+| `errors`, `errors_in_row`, `last_error` | | failed polls |
+| `not_modified_pct` | float | polls answered 304 |
+| `items` | int | links on its last good response |
+| `new_total` | int | links it showed **before any other source** (after its baseline) |
+| `seconds` | int | links it showed **after** another source already had them |
+| `stale` | int | links new to us but dated more than 1 h before the run start (a sitemap listing an old article): not queued |
+| `first_share` | float | `(firsts + 1) / (firsts + seconds + 2)` over decayed counts (3 h memory): 0.5 = no data, → 1 always first, → 0 always trailing |
+| `rate_per_h` | float | links new to this source per hour, first or not (decayed, 1 h memory) |
+| `lead_s` | float | when first: seconds until the runner-up showed it (moving average) |
+| `lag_s` | float | when not first: seconds after the first source (moving average) |
+| `cost_ms` | float | request time (moving average) |
+
+`lead_s` and `lag_s` are gaps between **sightings**, so they include the
+slower source's poll interval: a homepage polled every 5 min trails a feed
+polled every 15 s by up to 5 min even if the site updates both at once. That
+is the point: they measure how much later *we* would see an article through
+that source at the polls the budget allows.
 
 ### `crawler_logs` — every log line
 `level`, `msg` and one field per log attribute (`site`, `err`, `status`, `url`, …).
 Shown in the "Warnings and errors" panel.
+
+Sources are logged as `source found` (INFO: `kind`, `url`, `origin`, `items`), `source dropped` /
+`source back` (INFO, with `reason`), `robots.txt crawl delay` (INFO, the value; not applied) and
+`best source changed` (INFO: `from`, `to`, `kind`, `first_share`, `rate_per_h`, `lead_s`): the
+visible "switched to the faster source" event. `new article` lines carry `source` (kind) and `source_url`.
 
 Health changes are logged as `worker starting` (INFO, page ok but nothing new yet), `worker healthy` (INFO) and `worker unhealthy` (WARN, with `reason`).
 
@@ -154,16 +195,58 @@ is `fetched`, the class is `unknown`, and an ERROR is logged:
 `no publish time, using fetch time` (fields `site`, `url`, `why`: how many
 dates the page had and which were rejected and why).
 
+### Sources and the scheduler (`internal/crawl/source.go`, `discover.go`)
+A site is watched through several **sources**, found by the worker itself from
+nothing but the domain:
+1. The homepage (first request of the run; its links are the startup baseline).
+2. Candidates, probed one request in three while any wait (request `kind:
+   discover`), in this order: feeds in the homepage `<head>` (`link rel=alternate`);
+   `robots.txt` (its `Sitemap:` lines); feed links in the page (and the feeds
+   listed on a page of feeds); the sitemaps named in robots.txt (an index is
+   expanded to at most 3 children: news ones, then those named after today,
+   then the most recently modified); common paths (`/rss`, `/feed`, `/rss.xml`,
+   `/feed.xml`, `/sitemap.xml`, `/news-sitemap.xml`, `/sitemap_news.xml`); the
+   first 8 section links of the homepage.
+3. A candidate is kept when it lists same-site articles: a feed or sitemap
+   with at least one item dated in the last 48 h (or undated; an undated
+   sitemap over 2000 URLs is an archive and is refused); a section page with
+   ≥ 5 article links, ≥ 30 % of them not on the homepage. Caps: 8 feeds and
+   sitemaps, 4 sections; 40 probes in the first round, 8 in each later round.
+4. Every 30 min in steady state a new round re-reads robots.txt, the sitemap
+   indexes and the homepage's links, so a new day's sitemap is picked up.
+
+A source's first good response is its **baseline**: those links existed
+before we watched it and are only marked seen (a feed item dated after the run
+start is still new). After that, every link is attributed: the first source to
+show it gets a *first* (and, when the runner-up shows it, its `lead_s`); later
+sources get a *second* and a `lag_s`. Links are compared by `page.Key`: no
+scheme, no `www.`, no tracking parameters (`utm_*`, `at_*`, …), so the feed's
+`…?at_medium=RSS` and the homepage's plain link are the same article.
+
+**Which source gets the next poll** (`Worker.pick`): a source whose
+exploration interval has passed goes first (`max(5 min, sources ÷ (0.15 ×
+rpm) min)`, about 15 % of the budget; new sources are polled 3 times early to
+learn); otherwise the active source with the highest
+
+`rate_per_h × hours since its last poll × first_share × (1 + min(lead_s, 600)/600)`,
+
+× 1.2 when it mostly answers 304. `rate_per_h` is the site's p10 volume shared
+out evenly until a source has 6 polls. So polls go where new articles are most
+likely waiting *and* show up first; a source that always trails keeps only its
+exploration polls, and wins polls back if the site changes. Article fetches
+and the startup backlog share the budget with polls as before.
+
 ### Discovery delay
 `delay_s = discovered_at − published_at`, for `new` articles only, reported as
 p50 / p90 (`approx_percentile_cont`). Small negatives (a few seconds) are clock
 skew between the site and us.
 
-Its floor is the **homepage poll interval**: we cannot see an article sooner
-than the next poll after it appears. If a site's delay p50 is close to its
-`home_poll_interval_s`, the site is budget-bound — more budget (or a faster
-source such as a feed) would lower the delay. That is the case to make when
-asking for more budget.
+Its floor is the **poll interval of the best source**: we cannot see an
+article sooner than the next poll after it appears. If a site's delay p50 is
+close to the interval between polls of its `best_source` (60 ÷ rpm ÷ its
+`budget_share_pct`), the site is budget-bound and more budget would lower the
+delay. That is the case to make when asking for more budget. Delay per source
+kind: `cmd/report` (sources section) and *New articles by source kind*.
 
 ### Budget
 - **Utilisation** = `budget_util_pct` (above). In steady state it should stay
@@ -211,13 +294,17 @@ last 3 hours; refresh every 60 s.
 - *Discovery per site*: new / resurfaced / unknown / future, delay p50/p90, % with
   publish time. Read: lots of `resurfaced` and few `new` = the homepage rotates
   old stories; that is not discovery.
-- *Budget and health per site*: rpm limit, requests (homepage / article /
-  redirect hops), ok %, latency. Sorted by ok %, worst first.
+- *Best source per site (now)*: the source each site counts on, sources active / found, discovery requests.
+- *Budget and health per site*: rpm limit, requests (homepage / feed, sitemap,
+  section / discovery / article / redirect hops), ok % (200 or 304), latency. Sorted by ok %, worst first.
 - *New articles per site* over time; *Budget utilisation %*; *Requests per
   minute*; *Non-200 responses* per site.
 
 **Crawler · Site** (pick the site at the top)
 - Health: *Health (now)* (OK / STARTING / UNHEALTHY / STOPPED + reason), *Healthy (1 = ok)* per minute; health changes are listed in *Warnings, errors and health changes*.
+- *Sources (now)*: every source with kind, state, how it was found, first share, lead, lag,
+  first / later finds, new/h, budget %, polls, 304 %; BEST marks the one it counts on.
+- *New articles by source kind* (which kind found each first) · *Budget share by source* (the scheduler moving polls).
 - *Requests per minute vs limit*: requests should sit on the limit line.
 - *Requests by kind*, *Status codes*, *Latency*.
 - *Articles by class*, *Discovery delay* p50/p90.
@@ -230,8 +317,12 @@ last 3 hours; refresh every 60 s.
   delays by the zone difference. Check `published_zone` when a site's delays look off.
 - Discovery is measured on fetched articles. Links discovered but not fetched yet
   (`queue_len`) or never fetched (shutdown) are not in `crawler_articles`.
-- Coverage (articles we missed) is not measured yet: that needs a second,
-  slower source (sitemaps, section pages) to compare against (DESIGN.md §7).
+- Coverage (articles we missed) is not measured yet. Several sources per site
+  now exist, so `seen_by` and the per-source first/second counts are the raw
+  material for it; a coverage figure is not computed.
+- Sources are learned per run: a restart probes them again (persistence is not built yet).
+- A link that appears on a source *during* its baseline fetch, and on no other
+  source first, is taken as old unless the feed dates it after the run start.
 - A restart starts a new baseline, so its first minutes show `resurfaced`
   articles that the previous run had already seen.
 - OpenObserve stamps rows with ingestion time (`_timestamp`), normally within

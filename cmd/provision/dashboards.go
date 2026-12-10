@@ -59,20 +59,32 @@ FROM "crawler_site_stats" GROUP BY x_axis_1 ORDER BY x_axis_1`,
 		"", "healthy", "running"))
 	l.row()
 
+	b.add(l.next(gridCols, 14), table("Best source per site (now)",
+		"The source each site's scheduler found to show new articles first most often (rate × first share), and how many sources it polls. Per-source detail: Crawler · Site → Sources.",
+		`WITH lt AS (SELECT site, max(_timestamp) AS ts FROM "crawler_site_stats" WHERE `+latestRun+` GROUP BY site)
+SELECT s.site AS x_axis_1, coalesce(s.best_source_kind, '') AS x_axis_2, coalesce(s.best_source, '(learning)') AS x_axis_3,
+  s.sources_active AS y_axis_1, s.sources_total AS y_axis_2, s.discover_probes AS y_axis_3
+FROM "crawler_site_stats" s JOIN lt ON s.site = lt.site AND s._timestamp = lt.ts ORDER BY x_axis_2, x_axis_1`,
+		[]string{"site", "best kind", "best source"},
+		[]string{"sources active", "sources found", "discovery requests"}))
+	l.row()
+
 	b.add(l.next(gridCols, 14), table("Budget and health per site",
 		"Requests by kind, success rate and latency. Budget utilisation over time is in the chart below.",
 		`SELECT site AS x_axis_1,
   max(rpm_limit) AS y_axis_1,
   count(*) AS y_axis_2,
   sum(CASE WHEN kind = 'home' AND hop = 0 THEN 1 ELSE 0 END) AS y_axis_3,
-  sum(CASE WHEN kind = 'article' AND hop = 0 THEN 1 ELSE 0 END) AS y_axis_4,
-  sum(CASE WHEN hop > 0 THEN 1 ELSE 0 END) AS y_axis_5,
-  round(100.0 * sum(CASE WHEN status = 200 THEN 1 ELSE 0 END) / count(*), 1) AS y_axis_6,
-  round(approx_percentile_cont(ms, 0.5)) AS y_axis_7,
-  round(approx_percentile_cont(ms, 0.95)) AS y_axis_8
-FROM "crawler_requests" GROUP BY x_axis_1 ORDER BY y_axis_6 ASC`,
+  sum(CASE WHEN kind IN ('section', 'feed', 'sitemap') AND hop = 0 THEN 1 ELSE 0 END) AS y_axis_4,
+  sum(CASE WHEN kind = 'discover' AND hop = 0 THEN 1 ELSE 0 END) AS y_axis_5,
+  sum(CASE WHEN kind = 'article' AND hop = 0 THEN 1 ELSE 0 END) AS y_axis_6,
+  sum(CASE WHEN hop > 0 THEN 1 ELSE 0 END) AS y_axis_7,
+  round(100.0 * sum(CASE WHEN status = 200 OR status = 304 THEN 1 ELSE 0 END) / count(*), 1) AS y_axis_8,
+  round(approx_percentile_cont(ms, 0.5)) AS y_axis_9,
+  round(approx_percentile_cont(ms, 0.95)) AS y_axis_10
+FROM "crawler_requests" GROUP BY x_axis_1 ORDER BY y_axis_8 ASC`,
 		[]string{"site"},
-		[]string{"rpm limit", "requests", "homepage", "article", "redirect hops", "ok %", "latency p50 ms", "latency p95 ms"}))
+		[]string{"rpm limit", "requests", "homepage", "feed / sitemap / section", "discovery", "article", "redirect hops", "ok %", "latency p50 ms", "latency p95 ms"}))
 	l.row()
 
 	b.add(l.next(gridCols/2, 12), timeseries("bar", "New articles per site",
@@ -124,6 +136,31 @@ FROM "crawler_site_stats" WHERE `+site+` GROUP BY x_axis_1 ORDER BY x_axis_1`,
 		"", "healthy"))
 	l.row()
 
+	b.add(l.next(gridCols, 16), table("Sources (now)",
+		"Every source the worker found and how it compares. first share = smoothed share of the links new to it that it showed before any other source (0.5 = no data yet). lead = seconds ahead of the runner-up when first; lag = seconds behind the first source when not. budget % = its polls ÷ all the site's requests, last 10 min: the scheduler moves this towards the source that shows articles first. best = the one it counts on now.",
+		`WITH lt AS (SELECT url, max(_timestamp) AS ts FROM "crawler_source_stats" WHERE `+site+` AND `+latestSourceRun+` GROUP BY url)
+SELECT CASE WHEN s.best THEN 'BEST' ELSE '' END AS x_axis_1, s.kind AS x_axis_2, s.url AS x_axis_3, s.state AS x_axis_4, s.origin AS x_axis_5,
+  round(s.first_share, 2) AS y_axis_1, round(s.lead_s) AS y_axis_2, round(s.lag_s) AS y_axis_3,
+  s.new_total AS y_axis_4, s.seconds AS y_axis_5, round(s.rate_per_h, 1) AS y_axis_6,
+  round(s.budget_share_pct) AS y_axis_7, s.polls AS y_axis_8, round(s.not_modified_pct) AS y_axis_9, s.errors_in_row AS y_axis_10
+FROM "crawler_source_stats" s JOIN lt ON s.url = lt.url AND s._timestamp = lt.ts WHERE s.`+site+`
+ORDER BY x_axis_1 DESC, y_axis_7 DESC`,
+		[]string{"best", "kind", "url", "state", "found via"},
+		[]string{"first share", "lead s", "lag s", "first finds", "later finds", "new/h", "budget %", "polls", "304 %", "errors in row"}))
+	l.row()
+
+	b.add(l.next(gridCols/2, 12), timeseries("bar", "New articles by source kind",
+		"Which kind of source found each new article first (source_kind), 10-minute buckets.",
+		`SELECT histogram(_timestamp, '10 minute') AS x_axis_1, source_kind AS breakdown_1, count(DISTINCT url) AS y_axis_1
+FROM "crawler_articles" WHERE `+site+` AND class <> 'startup' GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,
+		"source kind", "articles"))
+	b.add(l.next(gridCols/2, 12), timeseries("line", "Budget share by source (%)",
+		"Each source's share of the site's requests over the last 10 min. A rising line = the scheduler moving polls to that source.",
+		`SELECT histogram(_timestamp, '1 minute') AS x_axis_1, kind || ' ' || url AS breakdown_1, round(avg(budget_share_pct), 1) AS y_axis_1
+FROM "crawler_source_stats" WHERE `+site+` GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,
+		"source", "budget %"))
+	l.row()
+
 	b.add(l.next(gridCols/2, 12), timeseries("line", "Requests per minute vs limit",
 		"requests = all requests incl. redirect hops; limit = rpm (60/min in the setup phase).",
 		`SELECT histogram(_timestamp, '1 minute') AS x_axis_1, count(*) AS y_axis_1,
@@ -131,7 +168,7 @@ FROM "crawler_site_stats" WHERE `+site+` GROUP BY x_axis_1 ORDER BY x_axis_1`,
 FROM "crawler_requests" WHERE `+site+` GROUP BY x_axis_1 ORDER BY x_axis_1`,
 		"", "requests", "limit"))
 	b.add(l.next(gridCols/2, 12), timeseries("bar", "Requests by kind",
-		"Where the budget goes: homepage polls, article fetches, redirect hops.",
+		"Where the budget goes: source polls (home, feed, sitemap, section), discovery probes, article fetches, redirect hops.",
 		`SELECT histogram(_timestamp, '5 minute') AS x_axis_1,
   CASE WHEN hop > 0 THEN 'redirect' ELSE kind END AS breakdown_1, count(*) AS y_axis_1
 FROM "crawler_requests" WHERE `+site+` GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,
@@ -198,6 +235,9 @@ FROM "crawler_logs" WHERE `+site+` AND (level IN ('WARN', 'ERROR') OR msg IN ('w
 
 // latestRun limits a query to the newest run (each crawler start is one).
 const latestRun = `run_id = (SELECT max(run_id) FROM "crawler_site_stats")`
+
+// latestSourceRun is latestRun for the source stream.
+const latestSourceRun = `run_id = (SELECT max(run_id) FROM "crawler_source_stats")`
 
 // nowMicros is the current time in _timestamp units (microseconds).
 const nowMicros = `cast(to_unixtime(now()) AS BIGINT) * 1000000`

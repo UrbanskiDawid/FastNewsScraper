@@ -44,6 +44,7 @@ func main() {
 	runStart := time.Now()
 	runID := runStart.UTC().Format("20060102-150405") // also the run directory name
 	statsPath := "stats.jsonl"
+	sourcesPath := "sources.jsonl"
 	var logOut io.Writer = os.Stderr
 	var runDir string
 	if *runs != "" {
@@ -55,6 +56,7 @@ func main() {
 		*out = filepath.Join(dir, "articles.jsonl")
 		*reqLog = filepath.Join(dir, "requests.jsonl")
 		statsPath = filepath.Join(dir, "stats.jsonl")
+		sourcesPath = filepath.Join(dir, "sources.jsonl")
 		if *cacheDir == "" {
 			*record = filepath.Join(dir, "cache")
 		}
@@ -92,8 +94,11 @@ func main() {
 	defer closeReq()
 	writeStats, closeStats := jsonl[crawl.SiteStats](statsPath)
 	defer closeStats()
-	emit, logReq, stats := writeArt, writeReq, writeStats
+	writeSources, closeSources := jsonl[crawl.SourceStats](sourcesPath)
+	defer closeSources()
+	emit, logReq, stats, srcStats := writeArt, writeReq, writeStats, writeSources
 	if ship != nil {
+		srcStats = func(s crawl.SourceStats) { writeSources(s); ship.Send("crawler_source_stats", s) }
 		emit = func(r crawl.Record) { writeArt(r); ship.Send("crawler_articles", r) }
 		logReq = func(l fetch.RequestLog) { writeReq(l); ship.Send("crawler_requests", l) }
 		stats = func(s crawl.SiteStats) { writeStats(s); ship.Send("crawler_site_stats", s) }
@@ -120,14 +125,15 @@ func main() {
 	defer stop()
 
 	cfg := crawl.Config{
-		Transport:  tr,
-		Emit:       emit,
-		SetupUntil: runStart.Add(setupDuration),
-		RunID:      runID,
-		RunStart:   runStart,
-		Stats:      stats,
-		Offline:    offline,
-		Snapshot:   snapshot,
+		Transport:   tr,
+		Emit:        emit,
+		SetupUntil:  runStart.Add(setupDuration),
+		RunID:       runID,
+		RunStart:    runStart,
+		Stats:       stats,
+		SourceStats: srcStats,
+		Offline:     offline,
+		Snapshot:    snapshot,
 	}
 	if *blockPath != "" {
 		bl, err := sites.WatchBlocklist(ctx, *blockPath, *poll)

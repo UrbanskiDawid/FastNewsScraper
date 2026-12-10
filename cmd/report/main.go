@@ -85,7 +85,7 @@ func main() {
 		last = r.Time
 		s := get(r.Site)
 		s.reqs++
-		if r.Status == 200 {
+		if r.Status == 200 || r.Status == 304 {
 			s.ok++
 		}
 		s.reqTimes = append(s.reqTimes, r.Time)
@@ -96,8 +96,8 @@ func main() {
 	setupEnd := start.Add(setupDuration)
 
 	type newArt struct {
-		site, title, url string
-		delay            time.Duration
+		site, title, url, kind string
+		delay                  time.Duration
 	}
 	var news []newArt
 	// One article can be reached through several URLs (tracking params,
@@ -134,7 +134,7 @@ func main() {
 			s.new++
 			s.delays = append(s.delays, d)
 			s.newest = a.Title
-			news = append(news, newArt{a.Site, a.Title, a.URL, d})
+			news = append(news, newArt{a.Site, a.Title, a.URL, a.SourceKind, d})
 		}
 	}
 
@@ -202,6 +202,16 @@ func main() {
 	fmt.Fprintf(tw, "TOTAL\t\t%d\t\t\t%d\t%d\t%d\t%d\t%s\t%s\t\n", tot.reqs, tot.new, tot.resurf, tot.unk, tot.future, pct(all, 50), pct(all, 90))
 	tw.Flush()
 	fmt.Printf("\n(%d duplicate records of the same article under another URL were counted once)\n", dups)
+
+	printSources(*dir, names, func(site, kind string) []time.Duration {
+		var ds []time.Duration
+		for _, a := range news {
+			if a.site == site && a.kind == kind {
+				ds = append(ds, a.delay)
+			}
+		}
+		return ds
+	})
 
 	if *list && len(news) > 0 {
 		fmt.Println("\nnew articles:")
@@ -278,4 +288,37 @@ func articleKey(a crawl.Record) string {
 	u.Host = strings.TrimPrefix(strings.ToLower(u.Host), "www.")
 	u.Scheme = "https"
 	return u.String()
+}
+
+// printSources shows, per site, every source from the newest snapshot in
+// sources.jsonl: how often it shows articles first, by how much, and the
+// share of the budget the scheduler gives it. delays returns the delays of
+// the new articles a kind of source found first.
+func printSources(dir string, names []string, delays func(site, kind string) []time.Duration) {
+	latest := map[string]crawl.SourceStats{} // by site + url
+	readJSONL(filepath.Join(dir, "sources.jsonl"), func(s crawl.SourceStats) { latest[s.Site+" "+s.URL] = s })
+	if len(latest) == 0 {
+		return
+	}
+	bySite := map[string][]crawl.SourceStats{}
+	for _, s := range latest {
+		bySite[s.Site] = append(bySite[s.Site], s)
+	}
+	fmt.Println("\nsources (newest snapshot; first share 0.5 = no data yet; delay = new articles this kind found first):")
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "site\t\tkind\tstate\tfirst share\tlead s\tlag s\tfirst\tlater\tnew/h\tbudget %\tpolls\tdelay p50\turl")
+	for _, n := range names {
+		ss := bySite[n]
+		slices.SortFunc(ss, func(a, b crawl.SourceStats) int { return int(b.BudgetSharePct - a.BudgetSharePct) })
+		for _, s := range ss {
+			best := ""
+			if s.Best {
+				best = "BEST"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%.2f\t%.0f\t%.0f\t%d\t%d\t%.1f\t%.0f\t%d\t%s\t%s\n", n, best, s.Kind, s.State,
+				s.FirstShare, s.LeadS, s.LagS, s.NewTotal, s.Seconds, s.RatePerH, s.BudgetSharePct, s.Polls,
+				pct(delays(n, s.Kind), 50), trunc(s.URL, 70))
+		}
+	}
+	tw.Flush()
 }
