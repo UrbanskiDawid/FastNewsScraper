@@ -1,6 +1,7 @@
 package page
 
 import (
+	"encoding/json"
 	"strings"
 	"unicode"
 )
@@ -214,6 +215,12 @@ func TitleHeadline(title string, shared func(string) bool) string {
 type SharedParts struct {
 	count map[string]int
 }
+
+// MarshalJSON and UnmarshalJSON keep the counts across a restart (crawl
+// state).
+func (s SharedParts) MarshalJSON() ([]byte, error) { return json.Marshal(s.count) }
+
+func (s *SharedParts) UnmarshalJSON(b []byte) error { return json.Unmarshal(b, &s.count) }
 
 // sharedMin is how many pages a part must appear in to count as shared.
 const sharedMin = 3

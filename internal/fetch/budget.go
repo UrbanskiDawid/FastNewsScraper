@@ -2,6 +2,7 @@ package fetch
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
@@ -153,6 +154,34 @@ func (b *Budget) earliest(now time.Time) time.Time {
 		at = b.coolUntil
 	}
 	return at
+}
+
+// Restore carries a run's budget across a restart of the process: the
+// requests granted so far and any cool-off still running.
+func (b *Budget) Restore(used int64, coolUntil time.Time) {
+	b.mu.Lock()
+	b.used = used
+	b.coolUntil = coolUntil
+	b.mu.Unlock()
+}
+
+// Seed tells a budget about requests an earlier process of the same run
+// sent in the last minute (from the run's requests.jsonl), so a restart
+// cannot burst past the limit, and treats now as the last grant: a request
+// that was in flight when that process died went out unlogged.
+func (b *Budget) Seed(grants []time.Time, now time.Time) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cut := now.Add(-time.Minute)
+	for _, t := range grants {
+		if t.After(cut) && !t.After(now) {
+			b.window = append(b.window, t)
+		}
+	}
+	slices.SortFunc(b.window, func(x, y time.Time) int { return x.Compare(y) })
+	if now.After(b.last) {
+		b.last = now
+	}
 }
 
 type budgetKey struct{}

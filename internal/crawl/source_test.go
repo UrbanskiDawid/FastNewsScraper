@@ -195,3 +195,40 @@ func TestDiscoveryFindsSources(t *testing.T) {
 		t.Fatalf("queue %d backlog %d new %d", len(w.queue), len(w.backlog), w.newLinks)
 	}
 }
+
+// Coverage is estimated from the articles the homepage and a feed both
+// showed after their baselines.
+func TestWorkerCoverage(t *testing.T) {
+	captureLog(t)
+	t0 := time.Now()
+	w := New(sites.Site{Domain: "example.com", RPM: 60}, Config{NoDiscovery: true, RunStart: t0})
+	feed := newSource(KindFeed, "https://example.com/rss", "guess", t0)
+	w.srcs = append(w.srcs, feed)
+	u := func(i int) found { return found{url: fmt.Sprintf("https://example.com/news/2026/12/10/story-%d", i)} }
+	var home, rss []found
+	w.ingest(w.homeSrc, nil, t0) // baselines
+	w.ingest(feed, nil, t0)
+	// 20 new articles: the homepage shows 0..13, the feed 6..19 (overlap 8).
+	for i := range 20 {
+		if i < 14 {
+			home = append(home, u(i))
+		}
+		if i >= 6 {
+			rss = append(rss, u(i))
+		}
+	}
+	w.ingest(w.homeSrc, home, t0.Add(time.Minute))
+	w.ingest(feed, rss, t0.Add(2*time.Minute))
+	var s SiteStats
+	w.coverage(&s)
+	if s.CoveragePct == nil || s.CoverageSeen != 20 || s.CoverageOverlap != 8 {
+		t.Fatalf("got %+v", s)
+	}
+	// Chapman: 15·15/9 − 1 = 24 → 20/24 ≈ 83%
+	if *s.CoveragePct < 80 || *s.CoveragePct > 87 {
+		t.Fatalf("coverage %.1f", *s.CoveragePct)
+	}
+	if s.SingleSourcePct != 60 {
+		t.Fatalf("single source %.1f%%, want 60", s.SingleSourcePct)
+	}
+}

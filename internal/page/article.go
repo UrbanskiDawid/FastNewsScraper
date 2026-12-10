@@ -9,8 +9,7 @@ import (
 	"golang.org/x/net/html"
 )
 
-// Article is the metadata read from an article page. Main text extraction is
-// not done yet.
+// Article is the metadata and main text read from an article page.
 type Article struct {
 	Canonical   string            `json:"canonical,omitempty"`
 	Title       string            `json:"title,omitempty"`
@@ -18,6 +17,9 @@ type Article struct {
 	Published   string            `json:"published,omitempty"` // the publish time chosen from Dates, as written on the page (set by the caller)
 	Modified    string            `json:"modified,omitempty"`
 	Social      map[string]string `json:"social,omitempty"` // og:* and twitter:*
+	// Text is the main article text, paragraphs separated by a blank line
+	// (MainText); "" when the page shows none.
+	Text string `json:"text,omitempty"`
 	// Locale is og:locale, else <html lang> (zh_CN, pt-BR): its region
 	// tells the zone of times written without one.
 	Locale string `json:"locale,omitempty"`
@@ -100,6 +102,7 @@ func ParseArticle(body []byte, contentType string) Article {
 		if a.Title == "" {
 			a.Title = a.Social["og:title"]
 		}
+		a.Text = MainText(body, contentType)
 		if a.Locale = a.Social["og:locale"]; a.Locale == "" {
 			a.Locale = htmlLang
 		}

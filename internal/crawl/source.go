@@ -54,7 +54,8 @@ type Source struct {
 	leadN, lagN                             int
 	CostMS                                  float64
 	LastPoll                                time.Time
-	Baselined                               bool // its first good response is the baseline: those URLs never count
+	Baselined                               bool      // its first good response is the baseline: those URLs never count
+	BaselinedAt                             time.Time // when that was (coverage counts only articles found after it)
 
 	val      fetch.Validators
 	known    map[string]bool // URL keys this source has ever shown
@@ -144,6 +145,7 @@ type sighting struct {
 	at       time.Time
 	baseline bool // shown on a source's baseline: its real first appearance is unknown
 	sources  int  // how many sources have shown it
+	counted  bool // a new article (queued as new): the population coverage is measured on
 }
 
 // found is one link a poll turned up.
@@ -194,7 +196,8 @@ func (w *Worker) ingest(s *Source, items []found, now time.Time) (queued int) {
 		u := page.Clean(it.url)
 		datedNew := !it.published.IsZero() && !it.published.Before(w.cfg.RunStart)
 		startup := baseline && s.Kind == KindHome
-		w.seen[k] = &sighting{src: s, at: now, baseline: baseline && !datedNew, sources: 1}
+		sg := &sighting{src: s, at: now, baseline: baseline && !datedNew, sources: 1}
+		w.seen[k] = sg
 		if w.cfg.Blocklist.Blocked(u) {
 			w.blocked++
 			continue
@@ -223,6 +226,7 @@ func (w *Worker) ingest(s *Source, items []found, now time.Time) (queued int) {
 		newHere++
 		s.NewTotal++
 		s.firstsD++
+		sg.counted = true
 		w.queue = append(w.queue, p)
 		w.newLinks++
 		queued++
@@ -230,6 +234,9 @@ func (w *Worker) ingest(s *Source, items []found, now time.Time) (queued int) {
 	}
 	if !baseline {
 		s.newD += float64(newHere)
+	}
+	if !s.Baselined {
+		s.BaselinedAt = now
 	}
 	s.Baselined = true
 	s.Items = len(items)

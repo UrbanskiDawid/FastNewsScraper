@@ -11,8 +11,11 @@ that turn raw records into numbers live in one place, `internal/measure`, and
 are shared by the crawler, `cmd/report` and the dashboards.
 
 `run_id` is the UTC start time of the run (`20261210-042550`), which is also the
-run directory's name. Every restart is a new run with a new baseline; runs never
-overlap in time, so a dashboard's time range also selects the run.
+run directory's name. **A restart continues the run**: `data/runs/current` names
+it, `run.json` keeps its start time, and each worker reloads what it learned from
+`state/<site>.json` (see *Run continuity* below). Only `crawler -new-run` (or
+`deploy.sh --new-run`) starts a new run with a new baseline. Runs never overlap
+in time, so a dashboard's time range also selects the run.
 
 ## Streams
 
@@ -58,6 +61,9 @@ fetched too, with requests nothing new needs, and reported with
 | `published_at` | time | resolved publish time; **always set**: the fetch time when nothing usable was found (`published_source: fetched`) |
 | `delay_s` | float | `discovered_at − published_at` in seconds, **`new` only** |
 | `has_published`, `has_canonical`, `has_og` | bool | metadata coverage (`has_published` = a real publish time, not the fallback) |
+| `text` | string | main article text, paragraphs separated by a blank line (see *Main text* below); absent when the page shows none |
+| `has_text`, `text_len` | bool, int | main text found; its length in characters |
+| `late` | bool | `new` and found more than 30 min after publication (`measure.LateAfter`): a coverage signal |
 | `kind` | string | `article` or `not_article`: the page judged by the article properties below; absent when the fetch failed |
 | `props` | []string | the article properties the page has (below) |
 | `template` | string | the URL's shape: host and path, digit tokens as `#`, a word slug as `{slug}` (`quote.eastmoney.com/unify/r/#.#`) |
@@ -91,6 +97,10 @@ State that individual requests and articles cannot show.
 | `sources_active`, `sources_total` | int | sources the worker polls by score / has found (dropped ones are only re-checked now and then) |
 | `best_source`, `best_source_kind` | string | the source it counts on now: highest `rate_per_h × first_share` among those polled ≥ 3 times; empty while learning |
 | `discover_probes` | int | requests spent probing candidate sources since the start |
+| `coverage_pct` | float | new articles seen ÷ capture–recapture estimate of articles published × 100 (see *Coverage*); absent until two sources share 5 new articles |
+| `coverage_seen`, `coverage_est_total`, `coverage_overlap` | int, float, int | the estimate's inputs: articles seen, estimated total, shown by both sources |
+| `coverage_pair` | string | the two sources compared (`kind url × kind url`) |
+| `single_source_pct` | float | new articles only one source showed |
 
 ### `crawler_source_stats` — one snapshot per source every 30 s (`sources.jsonl`)
 What the worker has learned about each of a site's sources: the numbers its
@@ -268,10 +278,67 @@ kind: `cmd/report` (sources section) and *New articles by source kind*.
   discoveries; the discovery time is unaffected, only the parsed fields arrive
   later.
 
+### Coverage (`internal/measure/coverage.go`)
+How many of a site's new articles do we find at all? Nothing tells us how many
+a site published, so two independent signals are used:
+
+1. **Capture–recapture** (`coverage_pct`). Two sources A and B that each show
+   some of the site's new articles are two "catches" of the same population.
+   If A showed n_A, B showed n_B and m were the same articles, the population is
+   about (n_A+1)(n_B+1)/(m+1) − 1 (Chapman's estimator). Coverage = articles any
+   source showed ÷ that estimate. Only articles first seen after **both**
+   sources' baselines count; the pair used is the one with the largest overlap;
+   with fewer than 5 shared articles there is no estimate. The estimator
+   assumes the two sources pick articles independently. A homepage and a feed
+   of one site both favour the main stories, which inflates m and lowers the
+   estimate, so **coverage is an upper bound**. A sitemap that lists every
+   article is the best partner and makes it nearly exact.
+2. **Late finds** (`late`, *late %*). A new article found more than 30 min after
+   its publish time was either shown late by every source we watch or missed
+   on the one that showed it. This needs no independence assumption but
+   depends on the page's publish time being right.
+
+`single_source_pct` shows how fragile discovery is: an article only one source
+shows is lost if that source is not polled while it is up.
+
 ### Metadata coverage
-Share of fetched articles with a publish time (`has_published`), a canonical URL
-and Open Graph tags. Articles without a zoned publish time cannot be measured
-for delay.
+Share of fetched articles with a publish time (`has_published`), a canonical URL,
+Open Graph tags and main text (`has_text`). Articles without a zoned publish
+time cannot be measured for delay.
+
+### Main text (`internal/page/text.go`)
+No rule is specific to a site. Page chrome is removed first: nav, header,
+footer, aside, forms, and elements whose class or id names comments, related
+links, sharing, ads and so on. The container is then chosen in this order: the
+`itemprop="articleBody"` element; else the `<article>` with the most paragraph
+text; else the element that collects the most paragraph text (readability
+scoring: each paragraph scores its parent fully and its grandparent half,
+discounted by link density). Each block of text in the container becomes a
+paragraph, and blocks that are mostly link text are dropped. Pages rendered in
+the browser (chosun.com: Arc XP) carry their text only in a JSON blob; when
+the HTML gives too little, the long prose strings under
+`articleBody`/`content`/`text`/`body` keys in the page's scripts are used.
+
+### Run continuity
+The task judges one continuous run that is improved in place. A restart
+(deploy, crash) therefore continues the run:
+- `data/runs/current` → the run directory; `run.json` holds `run_id` and
+  `run_start`. The setup phase stays the first 10 min **of the run**: a restart
+  never gets a new 1 req/s phase.
+- Each worker writes `state/<site>.json` every 30 s and when it stops: the URLs
+  seen (with which sources showed them), every source and what was learned
+  about it (rates, first share, lead, validators), the Learner's verdicts,
+  discovery progress, the article queue and backlog, and the cool-off. A
+  restarted worker does not baseline again: links that appeared while it was
+  down are new.
+- Budget: the restarted process reads the last minute of the run's
+  `requests.jsonl` and seeds each site's rolling window with it, then waits a
+  full interval (60/rpm s) before the first request, which covers a request
+  in flight when the old process died. `cmd/report` checks the limit across
+  the restart like anywhere else.
+- Logged as `run continued` and `state restored` (per site: `seen`, `sources`,
+  `queue`, `backlog`). An unreadable state file is logged
+  (`state not loaded, starting fresh`) and that site starts over.
 
 ## Dashboards
 
@@ -295,6 +362,8 @@ last 3 hours; refresh every 60 s.
   publish time. Read: lots of `resurfaced` and few `new` = the homepage rotates
   old stories; that is not discovery.
 - *Best source per site (now)*: the source each site counts on, sources active / found, discovery requests.
+- *Coverage per site (now)*: coverage % (capture–recapture) with seen / estimated and the sources compared,
+  single-source %, late %, text %. Sorted by coverage, lowest first.
 - *Budget and health per site*: rpm limit, requests (homepage / feed, sitemap,
   section / discovery / article / redirect hops), ok % (200 or 304), latency. Sorted by ok %, worst first.
 - *New articles per site* over time; *Budget utilisation %*; *Requests per
@@ -317,14 +386,15 @@ last 3 hours; refresh every 60 s.
   delays by the zone difference. Check `published_zone` when a site's delays look off.
 - Discovery is measured on fetched articles. Links discovered but not fetched yet
   (`queue_len`) or never fetched (shutdown) are not in `crawler_articles`.
-- Coverage (articles we missed) is not measured yet. Several sources per site
-  now exist, so `seen_by` and the per-source first/second counts are the raw
-  material for it; a coverage figure is not computed.
-- Sources are learned per run: a restart probes them again (persistence is not built yet).
+- Coverage is an estimate with an upper-bound bias (see *Coverage*). Articles
+  that **no** source we watch ever shows are invisible to capture–recapture
+  between those sources; late % partly covers them.
+- State files grow with the URLs seen (every source's known links); nothing
+  is expired yet. Expect a few MB per busy site per day.
 - A link that appears on a source *during* its baseline fetch, and on no other
   source first, is taken as old unless the feed dates it after the run start.
-- A restart starts a new baseline, so its first minutes show `resurfaced`
-  articles that the previous run had already seen.
+- A new run (`-new-run`) starts a new baseline, so its first minutes show
+  `resurfaced` articles that the previous run had already seen.
 - OpenObserve stamps rows with ingestion time (`_timestamp`), normally within
   1 s of the event; after an OpenObserve outage, retried rows carry the time they
   were finally delivered. The JSONL files keep the exact times.

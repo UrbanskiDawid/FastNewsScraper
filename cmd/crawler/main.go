@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -38,7 +39,8 @@ func main() {
 	reqLog := flag.String("requests", "requests.jsonl", "where to append one line per request sent (redirect hops included)")
 	cacheDir := flag.String("cache", "", "serve pages from this disk cache instead of the network (dev only; see cmd/prefetch)")
 	record := flag.String("record", "", "fetch from the network and also save every response to this cache dir")
-	runs := flag.String("runs", "", "create <runs>/<timestamp>/ for this run and put articles.jsonl, requests.jsonl, crawler.log and cache/ (recorded) in it")
+	runs := flag.String("runs", "", "keep the run in <runs>/<run_id>/ (articles.jsonl, requests.jsonl, crawler.log, state/, cache/); <runs>/current names the run, and a restart continues it")
+	newRun := flag.Bool("new-run", false, "with -runs: start a new run (new baseline, nothing learned) instead of continuing <runs>/current")
 	flag.Parse()
 
 	runStart := time.Now()
@@ -46,13 +48,26 @@ func main() {
 	statsPath := "stats.jsonl"
 	sourcesPath := "sources.jsonl"
 	var logOut io.Writer = os.Stderr
-	var runDir string
+	var runDir, stateDir string
+	resumed := false
 	if *runs != "" {
+		if !*newRun {
+			if m, ok := currentRun(*runs); ok {
+				runID, runStart, resumed = m.RunID, m.RunStart, true
+			}
+		}
 		dir := filepath.Join(*runs, runID)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			slog.Error("create run dir", "err", err)
 			os.Exit(1)
 		}
+		if !resumed {
+			if err := startRun(*runs, runMeta{RunID: runID, RunStart: runStart}); err != nil {
+				slog.Error("start run", "err", err)
+				os.Exit(1)
+			}
+		}
+		stateDir = filepath.Join(dir, "state")
 		*out = filepath.Join(dir, "articles.jsonl")
 		*reqLog = filepath.Join(dir, "requests.jsonl")
 		statsPath = filepath.Join(dir, "stats.jsonl")
@@ -84,8 +99,18 @@ func main() {
 	if ship != nil {
 		slog.Info("shipping logs to openobserve", "url", os.Getenv("OO_URL"), "org", os.Getenv("OO_ORG"))
 	}
-	if runDir != "" {
+	switch {
+	case resumed:
+		slog.Info("run continued", "dir", runDir, "run_id", runID, "run_start", runStart.UTC().Format(time.RFC3339),
+			"phase", map[bool]string{true: "setup", false: "steady"}[time.Now().Before(runStart.Add(setupDuration))])
+	case runDir != "":
 		slog.Info("run started", "dir", runDir, "run_id", runID)
+	}
+	// The requests an earlier process of this run sent in the last minute:
+	// each site's budget starts from them, so a restart cannot burst.
+	var prior map[string][]time.Time
+	if resumed {
+		prior = recentGrants(*reqLog, time.Now())
 	}
 
 	writeArt, closeOut := jsonl[crawl.Record](*out)
@@ -134,6 +159,7 @@ func main() {
 		SourceStats: srcStats,
 		Offline:     offline,
 		Snapshot:    snapshot,
+		StateDir:    stateDir,
 	}
 	if *blockPath != "" {
 		bl, err := sites.WatchBlocklist(ctx, *blockPath, *poll)
@@ -144,6 +170,7 @@ func main() {
 		cfg.Blocklist = bl
 	}
 	workers := map[string]*running{}
+	var wg sync.WaitGroup // workers save their state on the way out
 
 	// apply runs on the watcher goroutine only, so workers needs no lock.
 	apply := func(c *sites.Config) {
@@ -165,9 +192,12 @@ func main() {
 			}
 			wctx, cancel := context.WithCancel(ctx)
 			w := crawl.New(s, cfg)
+			if resumed {
+				w.Budget().Seed(prior[d], time.Now())
+			}
 			workers[d] = &running{w: w, cancel: cancel}
-			go w.Run(wctx)
-			slog.Info("site added", "site", d, "rpm", s.RPM)
+			wg.Go(func() { w.Run(wctx) })
+			slog.Info("site added", "site", d, "rpm", s.RPM, "restored", w.Restored())
 		}
 	}
 
@@ -177,6 +207,75 @@ func main() {
 	}
 	<-ctx.Done()
 	slog.Info("shutting down")
+	wg.Wait()
+}
+
+// runMeta is <runs>/<run_id>/run.json: what a restart needs to continue
+// the run.
+type runMeta struct {
+	RunID    string    `json:"run_id"`
+	RunStart time.Time `json:"run_start"`
+}
+
+// currentRun reads the run <runs>/current points to.
+func currentRun(runs string) (runMeta, bool) {
+	id, err := os.Readlink(filepath.Join(runs, "current"))
+	if err != nil {
+		return runMeta{}, false
+	}
+	raw, err := os.ReadFile(filepath.Join(runs, filepath.Base(id), "run.json"))
+	var m runMeta
+	if err == nil {
+		err = json.Unmarshal(raw, &m)
+	}
+	if err != nil || m.RunID == "" || m.RunStart.IsZero() {
+		slog.Warn("current run unreadable, starting a new one", "runs", runs, "current", id, "err", err)
+		return runMeta{}, false
+	}
+	return m, true
+}
+
+// startRun writes the new run's run.json and points <runs>/current at it.
+func startRun(runs string, m runMeta) error {
+	raw, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(runs, m.RunID, "run.json"), raw, 0o644); err != nil {
+		return err
+	}
+	tmp := filepath.Join(runs, ".current.tmp")
+	os.Remove(tmp)
+	if err := os.Symlink(m.RunID, tmp); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(runs, "current"))
+}
+
+// recentGrants reads the end of a run's requests.jsonl and returns, per
+// site, the grant times of the requests sent in the minute before now.
+func recentGrants(path string, now time.Time) map[string][]time.Time {
+	out := map[string][]time.Time{}
+	f, err := os.Open(path)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	const tail = 8 << 20 // far more than a minute of requests
+	if fi, err := f.Stat(); err == nil && fi.Size() > tail {
+		f.Seek(fi.Size()-tail, io.SeekStart)
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	cut := now.Add(-time.Minute)
+	for sc.Scan() {
+		var r fetch.RequestLog
+		if json.Unmarshal(sc.Bytes(), &r) != nil || !r.Time.After(cut) { // the first line may be cut
+			continue
+		}
+		out[r.Site] = append(out[r.Site], r.Time)
+	}
+	return out
 }
 
 // jsonl opens path for appending and returns a goroutine-safe writer of one

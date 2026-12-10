@@ -47,6 +47,9 @@ type siteStats struct {
 	delays        []time.Duration
 	reqTimes      []time.Time
 	newest        string
+	late          int // new, found more than measure.LateAfter after publication
+	fetched, text int // article pages fetched (200), with main text
+	cov           *crawl.SiteStats
 }
 
 func main() {
@@ -115,6 +118,12 @@ func main() {
 		}
 		seen[k] = true
 		s := get(a.Site)
+		if a.Status == 200 {
+			s.fetched++
+			if a.HasText {
+				s.text++
+			}
+		}
 		if a.Baseline {
 			continue // already on the homepage at the start: reported, never counted
 		}
@@ -132,11 +141,21 @@ func main() {
 			s.resurf++
 		default:
 			s.new++
+			if d > measure.LateAfter {
+				s.late++
+			}
 			s.delays = append(s.delays, d)
 			s.newest = a.Title
 			news = append(news, newArt{a.Site, a.Title, a.URL, a.SourceKind, d})
 		}
 	}
+
+	// Coverage: the newest site snapshot (the worker estimates it, see
+	// measure.EstimateCoverage).
+	readJSONL(filepath.Join(*dir, "stats.jsonl"), func(st crawl.SiteStats) {
+		s := get(st.Site)
+		s.cov = &st
+	})
 
 	for _, s := range stats {
 		slices.SortFunc(s.reqTimes, func(a, b time.Time) int { return a.Compare(b) })
@@ -174,7 +193,7 @@ func main() {
 	})
 
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', tabwriter.AlignRight)
-	fmt.Fprintln(tw, "site\trpm\treqs\tok%\tbudget\tnew\tresurfaced\tunknown\tfuture\tdelay p50\tdelay p90\t")
+	fmt.Fprintln(tw, "site\trpm\treqs\tok%\tbudget\tnew\tresurfaced\tunknown\tfuture\tdelay p50\tdelay p90\tlate%\tcoverage\tsingle%\ttext%\t")
 	var tot siteStats
 	var all []time.Duration
 	for _, n := range names {
@@ -190,8 +209,19 @@ func main() {
 		if s.reqs > 0 {
 			okPct = 100 * s.ok / s.reqs
 		}
-		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\t%d\t%d\t%d\t%d\t%s\t%s\t\n", n, s.rpm, s.reqs, okPct, budget,
-			s.new, s.resurf, s.unk, s.future, pct(s.delays, 50), pct(s.delays, 90))
+		cov, single := "-", "-"
+		if s.cov != nil {
+			single = fmt.Sprintf("%.0f", s.cov.SingleSourcePct)
+			if s.cov.CoveragePct != nil {
+				cov = fmt.Sprintf("%.0f%% (%d/%.0f)", *s.cov.CoveragePct, s.cov.CoverageSeen, s.cov.CoverageTotal)
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%s\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t\n", n, s.rpm, s.reqs, okPct, budget,
+			s.new, s.resurf, s.unk, s.future, pct(s.delays, 50), pct(s.delays, 90),
+			share(s.late, s.new), cov, single, share(s.text, s.fetched))
+		tot.late += s.late
+		tot.fetched += s.fetched
+		tot.text += s.text
 		tot.reqs += s.reqs
 		tot.new += s.new
 		tot.resurf += s.resurf
@@ -199,8 +229,12 @@ func main() {
 		tot.future += s.future
 		all = append(all, s.delays...)
 	}
-	fmt.Fprintf(tw, "TOTAL\t\t%d\t\t\t%d\t%d\t%d\t%d\t%s\t%s\t\n", tot.reqs, tot.new, tot.resurf, tot.unk, tot.future, pct(all, 50), pct(all, 90))
+	fmt.Fprintf(tw, "TOTAL\t\t%d\t\t\t%d\t%d\t%d\t%d\t%s\t%s\t%s\t\t\t%s\t\n", tot.reqs, tot.new, tot.resurf, tot.unk, tot.future,
+		pct(all, 50), pct(all, 90), share(tot.late, tot.new), share(tot.text, tot.fetched))
 	tw.Flush()
+	fmt.Printf("\nlate%%: new articles found > %s after publication. coverage: seen ÷ capture–recapture estimate of articles published\n"+
+		"(upper bound: the two sources are not independent). single%%: new articles only one source showed. text%%: fetched pages with main text.\n",
+		measure.LateAfter)
 	fmt.Printf("\n(%d duplicate records of the same article under another URL were counted once)\n", dups)
 
 	printSources(*dir, names, func(site, kind string) []time.Duration {
@@ -219,6 +253,14 @@ func main() {
 			fmt.Printf("  %8s  %-18s %s\n            %s\n", a.delay.Round(time.Second), a.site, trunc(a.title, 80), a.url)
 		}
 	}
+}
+
+// share is n of total as a whole percentage, "-" with no total.
+func share(n, total int) string {
+	if total == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%d", 100*n/total)
 }
 
 func pct(d []time.Duration, p int) string {
