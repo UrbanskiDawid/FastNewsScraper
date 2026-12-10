@@ -174,7 +174,6 @@ func TestDiscoveryFindsSources(t *testing.T) {
 		"https://example.com/":                             KindHome,
 		"https://example.com/rss/main.xml":                 KindFeed,
 		"https://example.com/sitemap-news-" + day + ".xml": KindSitemap,
-		"https://example.com/world":                        KindSection,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("sources %v, want %v\nrequests: %v", got, want, site.log)

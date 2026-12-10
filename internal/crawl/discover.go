@@ -15,7 +15,7 @@ import (
 
 // Discovery finds a site's sources by itself, from nothing but its domain:
 // the homepage's <head> feeds and feed links, robots.txt and the sitemaps it
-// names, common feed and sitemap paths, and the homepage's section links.
+// names, and common feed and sitemap paths.
 // Each candidate is fetched once (request kind "discover") and kept as a
 // source if it lists articles. It runs on the site's own budget, one
 // request in three while candidates wait, and again every rediscoverEvery
@@ -28,7 +28,6 @@ const (
 	candFeed    = "feed"    // a feed, or a page listing feeds
 	candSitemap = "sitemap" // a sitemap or sitemap index
 	candGuess   = "guess"   // a common path: feed or sitemap, if anything
-	candSection = "section"
 )
 
 // Discovery limits.
@@ -37,8 +36,6 @@ const (
 	setupProbes     = 40 // probes in the first round
 	roundProbes     = 8  // probes in each later round
 	maxXMLSources   = 8  // feeds and sitemaps kept
-	maxSections     = 4  // section pages kept
-	sectionTries    = 8  // section links probed
 	maxChildren     = 3  // sitemaps taken from one index
 	freshFor        = 48 * time.Hour
 )
@@ -57,7 +54,6 @@ type discovery struct {
 	tried    map[string]bool // URL keys probed this round or kept as sources
 	indexes  []string        // sitemap indexes: re-read each round for new children
 	robots   string
-	sections int // section candidates probed
 	probes   int // probes this round
 	total    int // probes since the start
 	round    int
@@ -110,12 +106,6 @@ func (w *Worker) fromHomepage(resp *fetch.Response) {
 		for _, p := range guessPaths {
 			d.add(candidate{url: root + p, kind: candGuess, origin: "guess", prio: 4})
 		}
-	}
-	for _, u := range page.SectionLinks(resp.FinalURL, w.site.Domain, resp.Body, ct) {
-		if d.sections >= sectionTries {
-			break
-		}
-		d.add(candidate{url: u, kind: candSection, origin: "homepage-nav", prio: 5})
 	}
 }
 
@@ -179,9 +169,6 @@ func (w *Worker) probe(ctx context.Context, c candidate) {
 	d.probes++
 	d.total++
 	d.tried[page.Key(c.url)] = true
-	if c.kind == candSection {
-		d.sections++
-	}
 	resp, err := w.cfg.Transport.Get(fetch.WithKind(ctx, "discover"), c.url)
 	if ctx.Err() != nil {
 		return
@@ -207,10 +194,6 @@ func (w *Worker) probe(ctx context.Context, c candidate) {
 		if delay > 0 && d.round == 0 {
 			slog.Info("robots.txt crawl delay", "site", w.site.Domain, "seconds", delay, "applied", false)
 		}
-		return
-	}
-	if c.kind == candSection {
-		w.trySection(c, resp, now)
 		return
 	}
 	doc := page.ParseXML(resp.FinalURL, resp.Body)
@@ -275,25 +258,6 @@ func (w *Worker) tryXML(kind string, c candidate, resp *fetch.Response, now time
 		return // an undated archive sitemap: nothing tells new from old
 	}
 	w.addSource(kind, resp, c.origin, items, now)
-}
-
-// trySection keeps a section page that shows enough article links the
-// homepage does not.
-func (w *Worker) trySection(c candidate, resp *fetch.Response, now time.Time) {
-	if w.countSources(KindSection) >= maxSections {
-		return
-	}
-	items := w.extract(KindSection, resp)
-	own := 0
-	for _, it := range items {
-		if !w.homeSrc.known[page.Key(it.url)] {
-			own++
-		}
-	}
-	if len(items) < 5 || float64(own) < 0.3*float64(len(items)) {
-		return
-	}
-	w.addSource(KindSection, resp, c.origin, items, now)
 }
 
 // addSource starts polling a new source; the response that found it is its

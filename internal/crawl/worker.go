@@ -1,5 +1,5 @@
 // Package crawl holds the per-site worker. It finds the site's sources by
-// itself (homepage, feeds, sitemaps, section pages: discover.go), polls
+// itself (homepage, feeds, sitemaps: discover.go), polls
 // them, learns which one shows new articles first and moves its polls there
 // (source.go), then fetches each new article and emits it, spending no more
 // than the site's request budget.
@@ -25,7 +25,7 @@ type Record struct {
 	Site         string    `json:"site"`
 	URL          string    `json:"url"`
 	Source       string    `json:"source"`      // the source (page, feed, sitemap) the link was first found on
-	SourceKind   string    `json:"source_kind"` // its kind: home, section, feed or sitemap
+	SourceKind   string    `json:"source_kind"` // its kind: home, feed or sitemap
 	SeenBy       int       `json:"seen_by"`     // how many sources had shown the link by the time it was fetched
 	Baseline     bool      `json:"baseline"`    // on the first poll: existed before the run; reported (class startup), does not count
 	DiscoveredAt time.Time `json:"discovered_at"`

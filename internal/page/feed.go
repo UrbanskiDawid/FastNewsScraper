@@ -7,8 +7,6 @@ import (
 	"encoding/xml"
 	"io"
 	"net/url"
-	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -261,42 +259,6 @@ func FeedLinks(base string, body []byte, contentType string) (head, anchors []st
 			}
 		}
 	}
-}
-
-// utilityWords mark section-looking links that list no news.
-var utilityWords = []string{"login", "logout", "signin", "signup", "register", "account", "subscribe", "about",
-	"contact", "privacy", "terms", "cookie", "help", "faq", "search", "advert", "careers", "jobs", "newsletter",
-	"app", "apps", "download", "shop", "store", "games", "weather", "horoscope", "podcast", "radio", "tv", "live",
-	"video", "videos", "photo", "photos", "gallery", "rss", "feed", "feedback", "sitemap", "author", "authors", "tag", "tags"}
-
-// SectionLinks returns same-site links that look like section pages (a
-// short path that is not an article and no utility page), in page order.
-// Navigation comes first in most pages, so the first ones are the main
-// sections.
-func SectionLinks(base, domain string, body []byte, contentType string) []string {
-	var out []string
-	seen := map[string]bool{}
-	for _, l := range Links(base, body, contentType) {
-		u, err := url.Parse(l)
-		if err != nil || !SameSite(u, domain) || u.RawQuery != "" || LooksLikeArticle(u) {
-			continue
-		}
-		p := strings.Trim(strings.ToLower(u.Path), "/")
-		if p == "" || strings.Count(p, "/") > 1 || skipExt[path.Ext(p)] {
-			continue
-		}
-		if slices.ContainsFunc(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '-' || r == '_' || r == '.' }),
-			func(w string) bool { return slices.Contains(utilityWords, w) }) {
-			continue
-		}
-		k := Key(l)
-		if seen[k] {
-			continue
-		}
-		seen[k] = true
-		out = append(out, l)
-	}
-	return out
 }
 
 // ParseRobots reads the Sitemap lines of a robots.txt and the Crawl-delay

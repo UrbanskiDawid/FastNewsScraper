@@ -98,7 +98,6 @@ type discState struct {
 	Tried    map[string]bool  `json:"tried"`
 	Indexes  []string         `json:"indexes"`
 	Robots   string           `json:"robots"`
-	Sections int              `json:"sections"`
 	Probes   int              `json:"probes"`
 	Total    int              `json:"total"`
 	Round    int              `json:"round"`
@@ -210,7 +209,7 @@ func (w *Worker) snapshot(now time.Time) workerState {
 	}
 	st.Learner.Titles = w.learn.titles
 	if d := w.disc; d != nil {
-		ds := &discState{Tried: d.tried, Indexes: d.indexes, Robots: d.robots, Sections: d.sections,
+		ds := &discState{Tried: d.tried, Indexes: d.indexes, Robots: d.robots,
 			Probes: d.probes, Total: d.total, Round: d.round, Started: d.started, FromHome: d.fromHome}
 		for _, c := range d.queue {
 			ds.Queue = append(ds.Queue, candidateState{c.url, c.kind, c.origin, c.prio})
@@ -244,7 +243,11 @@ func (w *Worker) restore(st workerState) {
 	w.strikes = st.Strikes
 	w.budget.Restore(st.BudgetUsed, st.CoolUntil)
 
+	// all keeps the saved order, which sightings and Known masks index.
+	// Section pages are no longer polled (state from before they were
+	// dropped): they stay only as the first sighting's source.
 	w.srcs = w.srcs[:0]
+	all := make([]*Source, 0, len(st.Sources))
 	for i, ss := range st.Sources {
 		s := ss.Source
 		s.val, s.newD, s.hoursD, s.firstsD, s.secondsD = ss.Val, ss.NewD, ss.HoursD, ss.FirstsD, ss.SecondsD
@@ -255,19 +258,22 @@ func (w *Worker) restore(st workerState) {
 				s.known[k] = true
 			}
 		}
-		w.srcs = append(w.srcs, &s)
+		all = append(all, &s)
+		if s.Kind != "section" {
+			w.srcs = append(w.srcs, &s)
+		}
 	}
 	w.homeSrc = w.srcs[0]
 	w.seen = make(map[string]*sighting, len(st.Seen))
 	for _, sn := range st.Seen {
 		src := w.homeSrc
-		if sn.Src >= 0 && sn.Src < len(w.srcs) {
-			src = w.srcs[sn.Src]
+		if sn.Src >= 0 && sn.Src < len(all) {
+			src = all[sn.Src]
 		}
 		w.seen[sn.Key] = &sighting{src: src, at: sn.At, baseline: sn.Baseline, sources: sn.Sources, counted: sn.Counted}
-		for i := range min(len(w.srcs), 64) {
+		for i := range min(len(all), 64) {
 			if sn.Known&(1<<i) != 0 {
-				w.srcs[i].known[sn.Key] = true
+				all[i].known[sn.Key] = true
 			}
 		}
 	}
@@ -278,7 +284,7 @@ func (w *Worker) restore(st workerState) {
 	w.learn.titles = st.Learner.Titles
 	if w.disc != nil && st.Disc != nil {
 		d := st.Disc
-		w.disc = &discovery{tried: d.Tried, indexes: d.Indexes, robots: d.Robots, sections: d.Sections,
+		w.disc = &discovery{tried: d.Tried, indexes: d.Indexes, robots: d.Robots,
 			probes: d.Probes, total: d.Total, round: d.Round, started: d.Started, fromHome: d.FromHome}
 		if w.disc.tried == nil {
 			w.disc.tried = map[string]bool{}

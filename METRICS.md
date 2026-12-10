@@ -25,7 +25,7 @@ This is the budget audit: each row is one request counted against the site.
 |---|---|---|
 | `time` | time | when the site's budget granted the request; spacing is measured from this |
 | `site` | string | site (registrable domain; covers its subdomains) |
-| `kind` | string | source polls: `home`, `section`, `feed`, `sitemap`; `discover` (probing a candidate source: robots.txt, a feed or sitemap path, a section page); `article` (article fetch) |
+| `kind` | string | source polls: `home`, `feed`, `sitemap` (`section` in data from before section pages were dropped); `discover` (probing a candidate source: robots.txt, a feed or sitemap path); `article` (article fetch) |
 | `hop` | int | 0 = the URL asked for; 1, 2… = redirect hops |
 | `phase` | string | `setup` (first 10 min, 1 req/s) or `steady` (site's rpm) |
 | `rpm_limit` | int | the site's steady-state limit at the time |
@@ -43,8 +43,8 @@ fetched too, with requests nothing new needs, and reported with
 | field | type | meaning |
 |---|---|---|
 | `site`, `url` | string | |
-| `source` | string | the source (homepage, section page, feed or sitemap) that showed the link **first** |
-| `source_kind` | string | its kind: `home`, `section`, `feed`, `sitemap` |
+| `source` | string | the source (homepage, feed or sitemap) that showed the link **first** |
+| `source_kind` | string | its kind: `home`, `feed`, `sitemap` (`section` before section pages were dropped) |
 | `seen_by` | int | how many sources had shown the link by the time it was fetched |
 | `discovered_at` | time | **when the link was first seen**: the discovery time |
 | `fetched_at`, `status`, `error` | | the article fetch |
@@ -105,8 +105,8 @@ scheduler acts on (see *Sources and the scheduler* below).
 | field | type | meaning |
 |---|---|---|
 | `time`, `site` | | |
-| `kind`, `url` | string | `home`, `section`, `feed` or `sitemap`; its address (after redirects) |
-| `origin` | string | how it was found: `domain`, `link-alternate` (`<head>` of the homepage), `homepage-link`, `feed-directory`, `robots`, `sitemap-index`, `guess`, `homepage-nav` |
+| `kind`, `url` | string | `home`, `feed` or `sitemap`; its address (after redirects) |
+| `origin` | string | how it was found: `domain`, `link-alternate` (`<head>` of the homepage), `homepage-link`, `feed-directory`, `robots`, `sitemap-index`, `guess` |
 | `state` | string | `active` (scheduled by score) or `dropped` (5 failures in a row; re-checked at 6× the exploration interval, back on the first good answer) |
 | `best` | bool | it is the site's `best_source` now |
 | `polls`, `polls_last_10m` | int | polls since it was found / in the last 10 min |
@@ -211,13 +211,11 @@ nothing but the domain:
    listed on a page of feeds); the sitemaps named in robots.txt (an index is
    expanded to at most 3 children: news ones, then those named after today,
    then the most recently modified); common paths (`/rss`, `/feed`, `/rss.xml`,
-   `/feed.xml`, `/sitemap.xml`, `/news-sitemap.xml`, `/sitemap_news.xml`); the
-   first 8 section links of the homepage.
+   `/feed.xml`, `/sitemap.xml`, `/news-sitemap.xml`, `/sitemap_news.xml`).
 3. A candidate is kept when it lists same-site articles: a feed or sitemap
    with at least one item dated in the last 48 h (or undated; an undated
-   sitemap over 2000 URLs is an archive and is refused); a section page with
-   ≥ 5 article links, ≥ 30 % of them not on the homepage. Caps: 8 feeds and
-   sitemaps, 4 sections; 40 probes in the first round, 8 in each later round.
+   sitemap over 2000 URLs is an archive and is refused). Caps: 8 feeds and
+   sitemaps; 40 probes in the first round, 8 in each later round.
 4. Every 30 min in steady state a new round re-reads robots.txt, the sitemap
    indexes and the homepage's links, so a new day's sitemap is picked up.
 
@@ -358,8 +356,8 @@ last 3 hours; refresh every 60 s.
 - *Best source per site (now)*: the source each site counts on, sources active / found, discovery requests.
 - *Coverage per site (now)*: coverage % (capture–recapture) with seen / estimated and the sources compared,
   single-source %, late %, text %. Sorted by coverage, lowest first.
-- *Budget and health per site*: rpm limit, requests (homepage / feed, sitemap,
-  section / discovery / article / redirect hops), ok % (200 or 304), latency. Sorted by ok %, worst first.
+- *Budget and health per site*: rpm limit, requests (homepage / feed, sitemap
+  / discovery / article / redirect hops), ok % (200 or 304), latency. Sorted by ok %, worst first.
 - *New articles per site* over time; *Budget utilisation %*; *Requests per
   minute*; *Non-200 responses* per site.
 

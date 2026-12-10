@@ -69,3 +69,34 @@ func TestStateUnreadableStartsFresh(t *testing.T) {
 		t.Fatalf("restored=%v srcs=%d", w.Restored(), len(w.srcs))
 	}
 }
+
+// State saved while section pages were still sources restores without
+// them: they are no longer polled, but what they showed is still seen.
+func TestStateDropsSectionSources(t *testing.T) {
+	captureLog(t)
+	dir := t.TempDir()
+	links := `<a href="/news/2026/12/10/story-a1">x</a>`
+	cfg := Config{NoDiscovery: true, RunStart: time.Now(), StateDir: dir, Emit: func(Record) {}}
+	site := sites.Site{Domain: "example.com", RPM: 60}
+	cfg.Transport = &seqHome{pages: []string{links}}
+	w1 := New(site, cfg)
+	w1.pollHome(context.Background())
+	now := time.Now()
+	sec := newSource("section", "https://example.com/world", "homepage-nav", now)
+	feed := newSource(KindFeed, "https://example.com/rss", "guess", now)
+	w1.srcs = append(w1.srcs, sec, feed)
+	k := page.Key("https://example.com/news/2026/12/10/story-s1")
+	sec.known[k], feed.known[k] = true, true
+	w1.seen[k] = &sighting{src: sec, at: now, sources: 2}
+	w1.saveState(now)
+
+	cfg.Transport = &seqHome{pages: []string{links}}
+	w2 := New(site, cfg)
+	if !w2.Restored() || len(w2.srcs) != 2 || w2.srcs[1].Kind != KindFeed {
+		t.Fatalf("restored=%v srcs=%d", w2.Restored(), len(w2.srcs))
+	}
+	sg := w2.seen[k]
+	if sg == nil || sg.src.Kind != "section" || !w2.srcs[1].known[k] {
+		t.Fatalf("sighting or feed's known set lost: %+v", sg)
+	}
+}

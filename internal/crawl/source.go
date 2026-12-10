@@ -15,7 +15,6 @@ import (
 // Source kinds: where a site shows its new articles.
 const (
 	KindHome    = "home"    // the homepage
-	KindSection = "section" // a section page linked from the homepage
 	KindFeed    = "feed"    // RSS or Atom
 	KindSitemap = "sitemap" // a (news) sitemap
 )
@@ -381,7 +380,7 @@ func (w *Worker) extract(kind string, resp *fetch.Response) []found {
 	ct := resp.Header.Get("Content-Type")
 	var out []found
 	switch kind {
-	case KindHome, KindSection:
+	case KindHome:
 		for _, l := range page.ArticleLinks(resp.FinalURL, w.site.Domain, resp.Body, ct) {
 			out = append(out, found{url: l.URL, title: l.Text})
 		}

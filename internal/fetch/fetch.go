@@ -39,7 +39,7 @@ const maxRedirects = 5
 type RequestLog struct {
 	Time     time.Time `json:"time"` // when the budget granted the request
 	Site     string    `json:"site"`
-	Kind     string    `json:"kind,omitempty"` // home, section, feed, sitemap (source polls), discover (probing a candidate source), article
+	Kind     string    `json:"kind,omitempty"` // home, feed, sitemap (source polls), discover (probing a candidate source), article
 	Hop      int       `json:"hop"`            // 0 = the request asked for, 1+ = redirect hops
 	Phase    string    `json:"phase"`          // setup or steady
 	RPMLimit int       `json:"rpm_limit"`      // the site's steady-state limit at the time

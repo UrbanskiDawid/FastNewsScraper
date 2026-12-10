@@ -98,7 +98,7 @@ ORDER BY y_axis_1`,
   round(approx_percentile_cont(ms, 0.95)) AS y_axis_10
 FROM "crawler_requests" GROUP BY x_axis_1 ORDER BY y_axis_8 ASC`,
 		[]string{"site"},
-		[]string{"rpm limit", "requests", "homepage", "feed / sitemap / section", "discovery", "article", "redirect hops", "ok %", "latency p50 ms", "latency p95 ms"}))
+		[]string{"rpm limit", "requests", "homepage", "feed / sitemap", "discovery", "article", "redirect hops", "ok %", "latency p50 ms", "latency p95 ms"}))
 	l.row()
 
 	b.add(l.next(gridCols/2, 12), timeseries("bar", "New articles per site",
@@ -182,7 +182,7 @@ FROM "crawler_source_stats" WHERE `+site+` GROUP BY x_axis_1, breakdown_1 ORDER 
 FROM "crawler_requests" WHERE `+site+` GROUP BY x_axis_1 ORDER BY x_axis_1`,
 		"", "requests", "limit"))
 	b.add(l.next(gridCols/2, 12), timeseries("bar", "Requests by kind",
-		"Where the budget goes: source polls (home, feed, sitemap, section), discovery probes, article fetches, redirect hops.",
+		"Where the budget goes: source polls (home, feed, sitemap), discovery probes, article fetches, redirect hops.",
 		`SELECT histogram(_timestamp, '5 minute') AS x_axis_1,
   CASE WHEN hop > 0 THEN 'redirect' ELSE kind END AS breakdown_1, count(*) AS y_axis_1
 FROM "crawler_requests" WHERE `+site+` GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,

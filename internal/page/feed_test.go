@@ -92,7 +92,7 @@ sitemap: https://example.com/news.xml`))
 	}
 }
 
-func TestFeedAndSectionLinks(t *testing.T) {
+func TestFeedLinks(t *testing.T) {
 	body := []byte(`<html><head><link rel="alternate" type="application/rss+xml" href="https://feeds.example.net/news.xml">
 		<link rel="stylesheet" href="/s.css"></head><body>
 		<nav><a href="/world">World</a><a href="/business/">Business</a><a href="/login">Log in</a><a href="/about-us">About</a></nav>
@@ -101,10 +101,6 @@ func TestFeedAndSectionLinks(t *testing.T) {
 	head, anchors := FeedLinks("https://www.example.com/", body, "text/html")
 	if len(head) != 1 || head[0] != "https://feeds.example.net/news.xml" || len(anchors) != 1 || anchors[0] != "https://www.example.com/rss" {
 		t.Fatalf("feeds: head %v anchors %v", head, anchors)
-	}
-	secs := SectionLinks("https://www.example.com/", "example.com", body, "text/html")
-	if len(secs) != 2 || secs[0] != "https://www.example.com/world" || secs[1] != "https://www.example.com/business/" {
-		t.Fatalf("sections: %v", secs)
 	}
 }
 

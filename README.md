@@ -25,7 +25,7 @@ Locally: `go run ./cmd/crawler -sites sites.yaml -data data`. The dashboards are
 ```
 sites.yaml ──(reloaded every 5 s)──► one Worker per site ──► Transport (HTTP) ──► the site
                                        │  sources: home, feeds,       ▲
-                                       │  sitemaps, sections          │ every round trip waits on
+                                       │  sitemaps                    │ every round trip waits on
                                        │  scheduler: next request     │ the site's Budget first
                                        │  Learner: is it an article?  │ (redirects, errors included)
                                        ▼
@@ -62,7 +62,6 @@ watcher starts a worker for it. Everything else is automatic:
    - feeds in `<head>` and feed links on the page, including pages that list feeds
    - `robots.txt` → sitemaps → news and today's children of sitemap indexes
    - common feed and sitemap paths
-   - the homepage's section pages
 
    A candidate is kept if it lists fresh same-site articles. Discovery runs
    again every 30 min, so a new day's sitemap is picked up.
@@ -172,6 +171,13 @@ State comes only from the run's own requests, as the rules require.
 - *Homepage-only polling at a fixed interval* was the first version that
   discovered anything. Multi-source discovery replaced it: feeds and sitemaps
   carry publish times and often show articles before the homepage.
+- *Section pages as sources* (up to 4 menu links per site that showed links
+  the homepage did not). They were kept in menu order, so the slots went to
+  sub-sections, live-TV and seasonal pages (haberturk kept `/ekonomi`,
+  `/ekonomi/altin`, `/ekonomi/borsa`, `/canliyayin`, never `/gundem`). They took
+  up to 83 % of a site's budget for 10 % of first finds. An article on a section
+  also appears in the site's feed or sitemap, so dropping sections costs a little
+  speed, not coverage, on every site that has one.
 - *Speeding up or slowing down per source (×0.7 / ×1.3)* was replaced by the
   expected-gain scheduler, which always uses the full budget.
 - *A hand-written URL blocklist* (eastmoney quote and data pages) came first.
