@@ -178,6 +178,12 @@ State comes only from the run's own requests, as the rules require.
   up to 83 % of a site's budget for 10 % of first finds. An article on a section
   also appears in the site's feed or sitemap, so dropping sections costs a little
   speed, not coverage, on every site that has one.
+  **Decision: dropped for lack of time.** Picking sections well (rank them by
+  links the homepage lacks, skip sub-sections, replace ones that stop finding
+  articles, keep them only for sites with no feed or sitemap) is the better
+  design, but it did not fit the time available. Sites with neither (ce.cn,
+  hurriyet.com.tr, eastmoney.com at the time) can now miss articles that never
+  reach their homepage.
 - *Speeding up or slowing down per source (×0.7 / ×1.3)* was replaced by the
   expected-gain scheduler, which always uses the full budget.
 - *A hand-written URL blocklist* (eastmoney quote and data pages) came first.
