@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
+	_ "time/tzdata" // zones without relying on the image's tzdata
 
 	"gopkg.in/yaml.v3"
 )
@@ -20,6 +22,57 @@ type Site struct {
 	// the site in every phase, setup included: for sites that block bursts
 	// (zaobao: robots.txt Crawl-delay: 10).
 	CrawlDelay float64 `yaml:"crawl_delay,omitempty" json:"crawl_delay,omitempty"`
+	// TZ (IANA name, optional) overrides the zone read from the page for
+	// times the site writes without one (eastmoney: no zone, and
+	// <html lang="en">). See measure.ResolvePublished for the full order.
+	TZ string `yaml:"tz,omitempty" json:"tz,omitempty"`
+}
+
+// countryZones maps a country code (ISO 3166 or ccTLD) to one zone, the
+// capital's: enough to read a zoneless publish time to within the hour.
+var countryZones = map[string]string{
+	"cn": "Asia/Shanghai", "sg": "Asia/Singapore", "tw": "Asia/Taipei", "hk": "Asia/Hong_Kong",
+	"jp": "Asia/Tokyo", "kr": "Asia/Seoul", "in": "Asia/Kolkata", "id": "Asia/Jakarta",
+	"th": "Asia/Bangkok", "vn": "Asia/Ho_Chi_Minh", "my": "Asia/Kuala_Lumpur", "ph": "Asia/Manila",
+	"tr": "Europe/Istanbul", "eg": "Africa/Cairo", "sa": "Asia/Riyadh", "ae": "Asia/Dubai", "il": "Asia/Jerusalem",
+	"es": "Europe/Madrid", "fr": "Europe/Paris", "de": "Europe/Berlin", "it": "Europe/Rome",
+	"uk": "Europe/London", "gb": "Europe/London", "ie": "Europe/Dublin", "pl": "Europe/Warsaw",
+	"nl": "Europe/Amsterdam", "pt": "Europe/Lisbon", "gr": "Europe/Athens", "ru": "Europe/Moscow", "ua": "Europe/Kyiv",
+	"cl": "America/Santiago", "br": "America/Sao_Paulo", "ar": "America/Argentina/Buenos_Aires",
+	"mx": "America/Mexico_City", "co": "America/Bogota", "pe": "America/Lima",
+	"za": "Africa/Johannesburg", "ng": "Africa/Lagos", "ke": "Africa/Nairobi", "au": "Australia/Sydney", "nz": "Pacific/Auckland",
+}
+
+// CountryZone is the zone of a country code (ISO 3166 or ccTLD, any case),
+// or nil when unknown.
+func CountryZone(cc string) *time.Location {
+	name := countryZones[strings.ToLower(cc)]
+	if name == "" {
+		return nil
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil
+	}
+	return loc
+}
+
+// ConfiguredLocation is the zone set with tz in sites.yaml, or nil.
+func (s Site) ConfiguredLocation() *time.Location {
+	if s.TZ == "" {
+		return nil
+	}
+	loc, err := time.LoadLocation(s.TZ)
+	if err != nil {
+		return nil
+	}
+	return loc
+}
+
+// TLDLocation guesses the site's zone from its country-code TLD, or nil
+// (.com, .org, …).
+func (s Site) TLDLocation() *time.Location {
+	return CountryZone(s.Domain[strings.LastIndex(s.Domain, ".")+1:])
 }
 
 type file struct {
@@ -65,12 +118,19 @@ func Parse(raw []byte) (*Config, error) {
 			return nil, fmt.Errorf("sites[%d] %s: rpm must be > 0, got %d", i, s.Domain, s.RPM)
 		case s.P10 < 0 || s.P90 < 0 || (s.P90 > 0 && s.P10 > s.P90):
 			return nil, fmt.Errorf("sites[%d] %s: invalid p10/p90 %d/%d", i, s.Domain, s.P10, s.P90)
+		case s.TZ != "" && !validTZ(s.TZ):
+			return nil, fmt.Errorf("sites[%d] %s: unknown tz %q (want an IANA name like Asia/Shanghai)", i, s.Domain, s.TZ)
 		case s.CrawlDelay < 0 || s.CrawlDelay > 600:
 			return nil, fmt.Errorf("sites[%d] %s: crawl_delay must be 0-600 seconds, got %g", i, s.Domain, s.CrawlDelay)
 		}
 		seen[s.Domain] = true
 	}
 	return &Config{Sites: f.Sites}, nil
+}
+
+func validTZ(name string) bool {
+	_, err := time.LoadLocation(name)
+	return err == nil
 }
 
 // NormalizeDomain turns "https://www.BBC.com/" into "bbc.com".

@@ -62,7 +62,8 @@ func site(ctx context.Context, rec fetch.Recorder, cache fetch.Cache, domain str
 	slog.Info("homepage", "site", domain, "status", resp.Status, "final", resp.FinalURL, "bytes", len(resp.Body), "articles", len(links))
 
 	got, cached, failed := 0, 0, 0
-	for _, u := range links {
+	for _, l := range links {
+		u := l.URL
 		if got+cached >= max {
 			break
 		}

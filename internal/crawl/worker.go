@@ -32,12 +32,24 @@ type Record struct {
 	page.Article
 	// Derived (internal/measure): Class is new, resurfaced, future or
 	// unknown; DelayS (discovered − published, seconds) is set for new only.
-	Class        string    `json:"class"`
-	PublishedAt  time.Time `json:"published_at,omitzero"`
-	DelayS       *float64  `json:"delay_s,omitempty"`
-	HasPublished bool      `json:"has_published"`
-	HasCanonical bool      `json:"has_canonical"`
-	HasOG        bool      `json:"has_og"`
+	// PublishedAt is always set: when the page and URL give no usable date
+	// it is the fetch time and PublishedSource is "fetched" (logged as an
+	// error). PublishedSource says where the time came from (METRICS.md).
+	Class           string    `json:"class"`
+	PublishedAt     time.Time `json:"published_at,omitzero"`
+	PublishedSource string    `json:"published_source,omitempty"`
+	PublishedDay    bool      `json:"published_day,omitempty"`  // only the day is known
+	PublishedZone   string    `json:"published_zone,omitempty"` // the value had no zone: page, tz, locale or tld supplied it
+	DelayS          *float64  `json:"delay_s,omitempty"`
+	HasPublished    bool      `json:"has_published"`
+	HasCanonical    bool      `json:"has_canonical"`
+	HasOG           bool      `json:"has_og"`
+	// Kind is page.Classify's verdict (article or not_article), Props the
+	// article properties it found, Template the URL's page.Template.
+	// Absent when the fetch failed.
+	Kind     page.Kind `json:"kind,omitempty"`
+	Props    []string  `json:"props,omitempty"`
+	Template string    `json:"template,omitempty"`
 }
 
 // SiteStats is a periodic snapshot of one site's worker (stream
@@ -58,6 +70,8 @@ type SiteStats struct {
 	HomePolls         int       `json:"home_polls"`           // successful homepage polls
 	NewLinks          int       `json:"new_links_total"`      // article links found after the baseline
 	BlockedLinks      int       `json:"blocked_links_total"`  // article-looking links skipped by the blocklist
+	SkippedLinks      int       `json:"skipped_links_total"`  // links not fetched: their URL template only ever showed non-articles (Learner)
+	BlockedTemplates  int       `json:"blocked_templates"`    // URL templates blocked by the Learner now
 	HomePollIntervalS float64   `json:"home_poll_interval_s"` // EWMA of seconds between homepage polls: the floor on discovery delay
 	HomeErrorsInRow   int       `json:"home_errors_in_row"`   // consecutive failed homepage polls (0 = healthy)
 	ChallengesInRow   int       `json:"challenges_in_row"`    // consecutive challenge / rate-limit answers (0 = none)
@@ -75,6 +89,7 @@ type SiteStats struct {
 
 type pending struct {
 	url, source  string
+	anchor       string // the link's text on the homepage
 	baseline     bool
 	discoveredAt time.Time
 	challenged   int // times the fetch hit a challenge; dropped after maxChallenged
@@ -118,6 +133,7 @@ type Worker struct {
 	tries  int    // homepage candidates tried while none answers
 
 	seen     map[string]bool
+	learn    *Learner
 	queue    []pending // new article fetches; newest discovery last, taken first
 	backlog  []pending // baseline article fetches: only with requests nothing new needs
 	polls    int
@@ -127,6 +143,8 @@ type Worker struct {
 	// counters for SiteStats
 	newLinks     int
 	blocked      int
+	skipped      int
+	skipWarned   bool
 	homeErrs     int
 	lastPoll     time.Time
 	pollInterval float64 // EWMA, seconds
@@ -195,6 +213,7 @@ func newWorker(s sites.Site, cfg Config) *Worker {
 		budget:  fetch.NewBudget(s.Domain, s.RPM, cfg.SetupUntil),
 		home:    "https://" + s.Domain + "/",
 		seen:    map[string]bool{},
+		learn:   NewLearner(),
 		classes: map[string]int{},
 
 		homeProblem:  "no homepage poll yet",
@@ -366,7 +385,7 @@ func (w *Worker) pollHome(ctx context.Context) {
 	// Links near the top of a homepage tend to be newest; queue them last
 	// so they are fetched first.
 	for i := len(links) - 1; i >= 0; i-- {
-		u := links[i]
+		u := links[i].URL
 		if w.seen[u] {
 			continue
 		}
@@ -375,8 +394,12 @@ func (w *Worker) pollHome(ctx context.Context) {
 			w.blocked++
 			continue
 		}
+		if w.learn.Skip(u, links[i].Text) {
+			w.skip(u)
+			continue
+		}
 		found++
-		p := pending{url: u, source: home, baseline: baseline, discoveredAt: now}
+		p := pending{url: u, anchor: links[i].Text, source: home, baseline: baseline, discoveredAt: now}
 		if baseline {
 			w.backlog = append(w.backlog, p)
 			continue
@@ -421,6 +444,10 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 	if w.cfg.Blocklist.Blocked(p.url) {
 		return // queued before the blocklist changed: spend nothing on it
 	}
+	if w.learn.Skip(p.url, p.anchor) {
+		w.skip(p.url) // queued before its template was learned
+		return
+	}
 	resp, err := w.cfg.Transport.Get(fetch.WithKind(ctx, "article"), p.url)
 	if errors.Is(err, fetch.ErrNotCached) || ctx.Err() != nil {
 		return // offline run: never prefetched; or shutting down
@@ -442,25 +469,61 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 		r.FetchedAt, r.Status = resp.FetchedAt, resp.Status
 		if resp.Status == 200 {
 			r.Article = page.ParseArticle(resp.Body, resp.Header.Get("Content-Type"))
+			r.Template = page.Template(p.url)
+			r.Kind, r.Props = w.learn.Classify(p.url, r.Article, page.Evidence{Anchor: p.anchor, URLDated: measure.URLDated(p.url)})
 		}
 	}
+	w.resolvePublished(&r)
 	w.derive(&r)
 	w.classes[r.Class]++
 	w.cfg.Emit(r)
 }
 
+// skipWarnShare is the share of a site's links that, once skipped by the
+// Learner, is worth a warning: skipping is meant to stay rare.
+const skipWarnShare = 0.15
+
+// skip counts a link the Learner chose not to fetch.
+func (w *Worker) skip(u string) {
+	w.skipped++
+	slog.Debug("link skipped: its URL template shows no articles", "site", w.site.Domain, "url", u, "template", page.Template(u))
+	if share := float64(w.skipped) / float64(len(w.seen)); !w.skipWarned && w.skipped >= 20 && share > skipWarnShare {
+		w.skipWarned = true
+		slog.Warn("many links skipped as non-articles", "site", w.site.Domain, "skipped", w.skipped, "seen", len(w.seen),
+			"blocked_templates", w.learn.BlockedTemplates())
+	}
+}
+
+// resolvePublished sets r's publish time from the page's dates and URL
+// (rules: measure.ResolvePublished). There is always one: without a usable
+// date it is the fetch time, and that is logged as an error.
+func (w *Worker) resolvePublished(r *Record) {
+	fetched := r.FetchedAt
+	if fetched.IsZero() {
+		fetched = time.Now() // the fetch failed: the attempt's time
+	}
+	p, why := measure.ResolvePublished(r.Dates, r.Locale, r.URL, fetched, w.site)
+	r.Published, r.PublishedAt, r.PublishedSource, r.PublishedDay, r.PublishedZone = p.Raw, p.At, p.Source, p.Day, p.Zone
+	if !p.Real() {
+		if r.Error != "" || r.Status != 200 {
+			why = fmt.Sprintf("fetch failed (status %d %s)", r.Status, r.Error)
+		}
+		slog.Error("no publish time, using fetch time", "site", w.site.Domain, "url", r.URL, "why", why)
+	}
+}
+
 // derive fills in the measured fields of r (rules: internal/measure).
 func (w *Worker) derive(r *Record) {
-	class, pub, delay := measure.Classify(r.Published, r.DiscoveredAt, w.cfg.RunStart)
+	class, delay := measure.Classify(measure.Published{At: r.PublishedAt, Source: r.PublishedSource, Day: r.PublishedDay}, r.DiscoveredAt, w.cfg.RunStart)
 	if r.Baseline {
 		class = measure.ClassStartup // old by definition, whatever its date says
 	}
-	r.Class, r.PublishedAt = class, pub
+	r.Class = class
 	if class == measure.ClassNew {
 		d := delay.Seconds()
 		r.DelayS = &d
 	}
-	r.HasPublished = r.Published != ""
+	r.HasPublished = r.PublishedSource != "" && r.PublishedSource != measure.SrcFetched
 	r.HasCanonical = r.Canonical != ""
 	for k := range r.Social {
 		if strings.HasPrefix(k, "og:") {
@@ -583,6 +646,8 @@ func (w *Worker) maybeStats() {
 		HomePolls:         w.polls,
 		NewLinks:          w.newLinks,
 		BlockedLinks:      w.blocked,
+		SkippedLinks:      w.skipped,
+		BlockedTemplates:  w.learn.BlockedTemplates(),
 		HomePollIntervalS: w.pollInterval,
 		HomeErrorsInRow:   w.homeErrs,
 		ChallengesInRow:   w.strikes,

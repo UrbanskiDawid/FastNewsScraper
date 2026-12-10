@@ -118,7 +118,11 @@ func main() {
 		if a.Baseline {
 			continue // already on the homepage at the start: reported, never counted
 		}
-		class, _, d := measure.Classify(a.Published, a.DiscoveredAt, start)
+		pub := measure.Published{At: a.PublishedAt, Source: a.PublishedSource, Day: a.PublishedDay}
+		if a.PublishedSource == "" {
+			pub = measure.LegacyPublished(a.Published) // written before published_source existed
+		}
+		class, d := measure.Classify(pub, a.DiscoveredAt, start)
 		switch class {
 		case measure.ClassUnknown:
 			s.unk++

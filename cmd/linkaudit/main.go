@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"exa-crawler/internal/fetch"
+	"exa-crawler/internal/measure"
 	"exa-crawler/internal/page"
 	"exa-crawler/internal/sites"
 )
@@ -96,7 +97,8 @@ func main() {
 				if r.Status == 200 {
 					a := page.ParseArticle(r.Body, r.Header.Get("Content-Type"))
 					ogType = a.Social["og:type"]
-					hasPub = fmt.Sprint(a.Published != "")
+					p, _ := measure.ResolvePublished(a.Dates, a.Locale, l, r.FetchedAt, s)
+					hasPub = p.Source
 				}
 			}
 			fmt.Fprintf(f, "%s\t%s\t%s\t%s\t%s\n", v, fetched, ogType, hasPub, l)

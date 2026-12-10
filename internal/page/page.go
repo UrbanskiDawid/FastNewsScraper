@@ -22,35 +22,103 @@ func decode(body []byte, contentType string) io.Reader {
 	return r
 }
 
+// Link is a link on a page and the longest text it is shown with (anchor
+// text, image alt text included), whitespace collapsed.
+type Link struct {
+	URL  string
+	Text string
+}
+
+// maxAnchorText bounds the text kept per link.
+const maxAnchorText = 300
+
 // Links returns every distinct http(s) link in body, made absolute against
 // base, with the #fragment removed, in page order.
 func Links(base string, body []byte, contentType string) []string {
+	ls := LinksText(base, body, contentType)
+	out := make([]string, len(ls))
+	for i, l := range ls {
+		out[i] = l.URL
+	}
+	return out
+}
+
+// LinksText is Links with each link's text: of all the anchors pointing to
+// a URL, the longest text wins (a teaser image and its headline often link
+// to the same article).
+func LinksText(base string, body []byte, contentType string) []Link {
 	b, err := url.Parse(base)
 	if err != nil {
 		return nil
 	}
-	var out []string
-	seen := map[string]bool{}
+	var out []Link
+	idx := map[string]int{}
+	cur, open := -1, false // the <a> being read
+	var text strings.Builder
+	closeA := func() {
+		if open && cur >= 0 {
+			t := strings.Join(strings.Fields(text.String()), " ")
+			if r := []rune(t); len(r) > maxAnchorText {
+				t = string(r[:maxAnchorText])
+			}
+			if len(t) > len(out[cur].Text) {
+				out[cur].Text = t
+			}
+		}
+		open, cur = false, -1
+		text.Reset()
+	}
+	skip := 0
 	z := html.NewTokenizer(decode(body, contentType))
 	for {
-		switch z.Next() {
+		tt := z.Next()
+		switch tt {
 		case html.ErrorToken:
+			closeA()
 			return out
+		case html.TextToken:
+			if open && skip == 0 && text.Len() < 4*maxAnchorText {
+				text.Write(z.Text())
+				text.WriteByte(' ')
+			}
+		case html.EndTagToken:
+			name, _ := z.TagName()
+			switch string(name) {
+			case "a":
+				closeA()
+			case "script", "style":
+				skip = max(0, skip-1)
+			}
 		case html.StartTagToken, html.SelfClosingTagToken:
 			name, hasAttr := z.TagName()
-			if string(name) != "a" || !hasAttr {
-				continue
-			}
-			for {
-				k, v, more := z.TagAttr()
-				if string(k) == "href" {
-					if u := resolve(b, string(v)); u != "" && !seen[u] {
-						seen[u] = true
-						out = append(out, u)
-					}
+			switch string(name) {
+			case "script", "style":
+				if tt == html.StartTagToken {
+					skip++
 				}
-				if !more {
-					break
+			case "a":
+				closeA() // <a> cannot nest: a new one ends the last
+				if !hasAttr {
+					continue
+				}
+				at := attrs(z)
+				u := resolve(b, at["href"])
+				if u == "" {
+					continue
+				}
+				i, ok := idx[u]
+				if !ok {
+					i = len(out)
+					idx[u] = i
+					out = append(out, Link{URL: u})
+				}
+				cur, open = i, tt == html.StartTagToken
+			case "img":
+				if open && hasAttr {
+					if alt := attrs(z)["alt"]; alt != "" {
+						text.WriteString(alt)
+						text.WriteByte(' ')
+					}
 				}
 			}
 		}
@@ -133,11 +201,11 @@ func opaqueID(s string) bool {
 }
 
 // ArticleLinks returns the links in body that are on domain and look like
-// articles.
-func ArticleLinks(base, domain string, body []byte, contentType string) []string {
-	var out []string
-	for _, l := range Links(base, body, contentType) {
-		u, err := url.Parse(l)
+// articles, with their text.
+func ArticleLinks(base, domain string, body []byte, contentType string) []Link {
+	var out []Link
+	for _, l := range LinksText(base, body, contentType) {
+		u, err := url.Parse(l.URL)
 		if err == nil && SameSite(u, domain) && LooksLikeArticle(u) {
 			out = append(out, l)
 		}

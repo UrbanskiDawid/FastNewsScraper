@@ -44,3 +44,25 @@ func TestLooksLikeArticle(t *testing.T) {
 		}
 	}
 }
+
+func TestLinksText(t *testing.T) {
+	body := `<a href="/a/1.html"><img src="x.jpg" alt="Teaser"></a>
+		<a href="/a/1.html">  The full   headline of the story </a>
+		<a href="/b">Label<script>var x = "not text";</script></a>
+		<a href="/c">unclosed <a href="/d">next</a>`
+	got := map[string]string{}
+	for _, l := range LinksText("https://example.com/", []byte(body), "text/html") {
+		got[l.URL] = l.Text
+	}
+	want := map[string]string{
+		"https://example.com/a/1.html": "The full headline of the story",
+		"https://example.com/b":        "Label",
+		"https://example.com/c":        "unclosed",
+		"https://example.com/d":        "next",
+	}
+	for u, w := range want {
+		if got[u] != w {
+			t.Errorf("%s: got %q, want %q", u, got[u], w)
+		}
+	}
+}
