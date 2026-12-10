@@ -1,0 +1,26 @@
+# Site list for the news discovery crawler (from task.md appendix).
+# Reloaded at runtime by ConfigWatcher; edits apply without restart.
+#   domain: registrable domain (covers all subdomains, which share the budget)
+#   rpm:    steady-state max requests/minute (setup phase: 1 req/s for 10 min)
+#   p10/p90: expected publish volume, articles/hour
+
+sites:
+  - { domain: sina.com.cn,          rpm: 30, p10: 54, p90: 625 }
+  - { domain: indiatimes.com,       rpm: 15, p10: 27, p90: 271 }
+  - { domain: chosun.com,           rpm: 10, p10: 11, p90: 237 }
+  - { domain: antaranews.com,       rpm: 10, p10: 4,  p90: 66 }
+  - { domain: bbc.com,              rpm: 5,  p10: 8,  p90: 50 }
+  - { domain: hoodline.com,         rpm: 5,  p10: 39, p90: 67 }
+  - { domain: udn.com,              rpm: 5,  p10: 10, p90: 79 }
+  - { domain: hurriyet.com.tr,      rpm: 5,  p10: 17, p90: 70 }
+  - { domain: haberturk.com,        rpm: 5,  p10: 4,  p90: 52 }
+  - { domain: youm7.com,            rpm: 3,  p10: 14, p90: 40 }
+  - { domain: eastmoney.com,        rpm: 3,  p10: 6,  p90: 47 }
+  - { domain: eldiario.es,          rpm: 3,  p10: 1,  p90: 32 }
+  - { domain: ce.cn,                rpm: 3,  p10: 0,  p90: 19 }
+  - { domain: cnnbrasil.com.br,     rpm: 2,  p10: 14, p90: 35 }
+  - { domain: biobiochile.cl,       rpm: 2,  p10: 7,  p90: 27 }
+  - { domain: elmundo.es,           rpm: 2,  p10: 4,  p90: 27 }
+  - { domain: mediapart.fr,         rpm: 2,  p10: 4,  p90: 21 }
+  - { domain: newindianexpress.com, rpm: 2,  p10: 0,  p90: 10 }
+  - { domain: zaobao.com.sg,        rpm: 2,  p10: 0,  p90: 10 }
