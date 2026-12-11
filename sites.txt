@@ -1,0 +1,22 @@
+# The sites to crawl (task appendix): domain, steady-state requests per
+# minute, expected articles per hour p10 and p90. A site covers all of its
+# subdomains, and they share its budget.
+sina.com.cn           30  54  625
+indiatimes.com        15  27  271
+chosun.com            10  11  237
+antaranews.com        10   4   66
+bbc.com                5   8   50
+hoodline.com           5  39   67
+udn.com                5  10   79
+hurriyet.com.tr        5  17   70
+haberturk.com          5   4   52
+youm7.com              3  14   40
+eastmoney.com          3   6   47
+eldiario.es            3   1   32
+ce.cn                  3   0   19
+cnnbrasil.com.br       2  14   35
+biobiochile.cl         2   7   27
+elmundo.es             2   4   27
+mediapart.fr           2   4   21
+newindianexpress.com   2   0   10
+zaobao.com.sg          2   0   10

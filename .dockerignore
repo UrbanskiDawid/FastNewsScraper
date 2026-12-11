@@ -1,0 +1,6 @@
+.git
+/data/
+/openobserve-data/
+.env
+/newscrawler
+*_test.go
