@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"golang.org/x/net/html"
@@ -75,8 +76,42 @@ var (
 
 const monthRE = `jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?`
 
-// ParseArticle reads the metadata and every date from an article page.
+// Timing is how long each part of parsing an article page took, in
+// milliseconds (the processing stages of the article latency, LATENCY.md).
+type Timing struct {
+	// ParseMS: the one HTML pass that reads title, description, canonical,
+	// the social tags (Open Graph, Twitter cards), JSON-LD and every date
+	// candidate. They come out of the same tokenizer pass, so they are timed
+	// together.
+	ParseMS float64
+	// TextMS: extracting the main article text (MainText), a second pass.
+	TextMS float64
+}
+
+// ParseArticleTimed is ParseArticle that also reports how long each pass took.
+func ParseArticleTimed(body []byte, contentType string) (Article, Timing) {
+	var t Timing
+	start := time.Now()
+	a := parseHead(body, contentType)
+	mid := time.Now()
+	a.Text = MainText(body, contentType)
+	t.ParseMS = Millis(mid.Sub(start))
+	t.TextMS = Millis(time.Since(mid))
+	return a, t
+}
+
+// Millis is d in milliseconds, with sub-millisecond precision.
+func Millis(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+
+// ParseArticle reads the metadata, every date and the main text from an
+// article page.
 func ParseArticle(body []byte, contentType string) Article {
+	a, _ := ParseArticleTimed(body, contentType)
+	return a
+}
+
+// parseHead reads the metadata and every date from an article page.
+func parseHead(body []byte, contentType string) Article {
 	var a Article
 	z := html.NewTokenizer(decode(body, contentType))
 	var inTitle, inBody bool
@@ -102,7 +137,6 @@ func ParseArticle(body []byte, contentType string) Article {
 		if a.Title == "" {
 			a.Title = a.Social["og:title"]
 		}
-		a.Text = MainText(body, contentType)
 		if a.Locale = a.Social["og:locale"]; a.Locale == "" {
 			a.Locale = htmlLang
 		}

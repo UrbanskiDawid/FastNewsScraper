@@ -248,3 +248,51 @@ func decimals(n int, p panel) panel {
 	p.Config["decimals"] = n
 	return p
 }
+
+// stackedBar is a stacked bar chart (custom_chart, like logLine) of the
+// columns y_axis_1..n, labelled ys, one stack per row of x_axis_1. With
+// byTime x_axis_1 is a time bucket (vertical bars over time); otherwise it
+// is a category such as the site, drawn as horizontal bars in query order,
+// first row on top. Used for "where the latency goes": the segments are the
+// parts of the latency, so their sum is the bar's total.
+func stackedBar(title, desc, unit, sql string, byTime bool, ys ...string) panel {
+	xs := []string{"site"}
+	if byTime {
+		xs = []string{"time"}
+	}
+	p := sqlPanel("custom_chart", title, desc, sql, xs, "", ys)
+	labels, _ := json.Marshal(ys)
+	p.CustomChart = fmt.Sprintf(stackedBarJS, labels, byTime, unit)
+	return p
+}
+
+const stackedBarJS = `
+var LABELS = %s, BY_TIME = %t, UNIT = %q;
+var rows = Array.isArray(data[0]) ? data[0] : [];
+var toTime = function (v) {
+  if (typeof v === "number") return v > 1e14 ? v / 1000 : v;
+  var s = String(v);
+  return Date.parse(/Z|[+-]\d\d:?\d\d$/.test(s) ? s : s + "Z");
+};
+if (!BY_TIME) rows = rows.slice().reverse(); // horizontal bars draw bottom-up: keep the query's first row on top
+var cats = rows.map(function (r) { return BY_TIME ? toTime(r.x_axis_1) : String(r.x_axis_1); });
+var valueAxis = { type: "value", name: UNIT, nameTextStyle: { color: "#888" }, axisLabel: { color: "#888" }, splitLine: { lineStyle: { opacity: 0.3 } } };
+var catAxis = BY_TIME ? { type: "time", axisLabel: { color: "#888" } } : { type: "category", data: cats, axisLabel: { color: "#888", width: 140, overflow: "truncate" } };
+option = {
+  backgroundColor: "transparent",
+  animation: false,
+  legend: { type: "scroll", bottom: 0, textStyle: { color: "#888" } },
+  grid: { left: BY_TIME ? 50 : 150, right: 20, top: 20, bottom: 50 },
+  tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, confine: true },
+  xAxis: BY_TIME ? catAxis : valueAxis,
+  yAxis: BY_TIME ? valueAxis : catAxis,
+  series: LABELS.map(function (name, k) {
+    return { name: name, type: "bar", stack: "total", barMaxWidth: 28, emphasis: { focus: "series" },
+      data: rows.map(function (r, i) {
+        var v = r["y_axis_" + (k + 1)];
+        v = (v === null || v === undefined || v === "") ? 0 : Number(v);
+        return BY_TIME ? [cats[i], v] : v;
+      }) };
+  })
+};
+`

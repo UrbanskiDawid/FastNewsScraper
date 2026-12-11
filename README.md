@@ -141,7 +141,7 @@ then 1 min on the second strike, and resumed on the first good answer.*
 
 | question | measure | where |
 |---|---|---|
-| how fast? | **report latency** = reported − published (article fetched and delivered), for articles published after the run started (p50/p90 per site); its discovery part **delay** = discovered − published, and **queue wait** = reported − discovered | `report_delay_s`, `delay_s`, `queue_wait_s`, dashboards |
+| how fast? | **report latency** = reported − published (article fetched and delivered), for articles published after the run started (p50/p90 per site); its discovery part **delay** = discovered − published, and **queue wait** = reported − discovered | `report_delay_s`, `delay_s`, `queue_wait_s`, dashboards; every part of it (site lag, poll gap, queue, budget wait, fetch, processing) in [LATENCY.md](LATENCY.md) |
 | how fast *could* it be? | each new article's delay split into **poll gap** (time since the finding source's previous answer: the most our polling added) and **site lag** (the rest: the least the site took to list it). Poll gap ≈ delay: budget-bound; site lag ≫ poll gap: the source is slow, find a faster one | `poll_gap_s`, `site_lag_s`; `home_poll_interval_s`, sources `budget_share_pct` |
 | how complete? | **coverage** by capture–recapture between the two sources sharing the most new articles; **late %** (found > 30 min after publication); **single-source %** | `coverage_pct`, `late`, *Coverage per site* |
 | does it only count new articles? | each article is classed `new` / `resurfaced` / `startup` / `future` / `unknown` from a publish time resolved from JSON-LD, meta, `<time>`, URL and text, with the time zone inferred from the page, locale or TLD | `class`, `published_source`, `published_zone` |

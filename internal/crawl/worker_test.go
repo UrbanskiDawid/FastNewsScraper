@@ -110,6 +110,14 @@ func TestStartupArticlesReportedButNotNew(t *testing.T) {
 		if r.Baseline != startup || (startup && r.Class != "startup") || (!startup && r.Class == "startup") {
 			t.Errorf("%s: baseline=%v class=%s", r.URL, r.Baseline, r.Class)
 		}
+		// Every record carries its latency stages (LATENCY.md).
+		if r.DequeuedAt.IsZero() || r.QueueS == nil || r.BudgetWaitS == nil || r.FetchS == nil || r.ProcessS == nil ||
+			r.ParseMS == nil || r.TextMS == nil || r.ClassifyMS == nil || r.PublishedMS == nil || r.DedupeMS == nil || r.Attempts != 1 {
+			t.Errorf("%s: latency stages missing: %+v", r.URL, r)
+		}
+		if r.DequeuedAt.Before(r.DiscoveredAt) || r.ReportedAt.Before(r.FetchedAt) {
+			t.Errorf("%s: stage times out of order: discovered %v dequeued %v fetched %v reported %v", r.URL, r.DiscoveredAt, r.DequeuedAt, r.FetchedAt, r.ReportedAt)
+		}
 	}
 }
 

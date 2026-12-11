@@ -215,7 +215,7 @@ func (w *Worker) ingest(s *Source, items []found, now time.Time) (queued int) {
 			w.skip(u)
 			continue
 		}
-		p := pending{url: u, anchor: it.title, source: s.URL, sourceKind: s.Kind, discoveredAt: now, prevSeen: prevSeen}
+		p := pending{url: u, anchor: it.title, source: s.URL, sourceKind: s.Kind, discoveredAt: now, prevSeen: prevSeen, firstRead: baseline}
 		if !it.published.IsZero() {
 			p.feedPublished = it.published.Format(time.RFC3339)
 		}

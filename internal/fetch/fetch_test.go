@@ -76,6 +76,9 @@ func TestRedirectHopsSpendBudget(t *testing.T) {
 	if b.Used() != 3 {
 		t.Fatalf("budget used = %d, want 3 (two redirects + final)", b.Used())
 	}
+	if resp.Hops != 2 {
+		t.Fatalf("Hops = %d, want 2", resp.Hops)
+	}
 	var statuses []int
 	for _, l := range logs {
 		statuses = append(statuses, l.Status)
@@ -143,5 +146,11 @@ func TestWireTimeExcludesBudgetWait(t *testing.T) {
 	}
 	if resp.WireMS >= 400 {
 		t.Fatalf("WireMS = %d includes the budget wait (elapsed %v)", resp.WireMS, elapsed)
+	}
+	if resp.BudgetWaitMS < 400 {
+		t.Fatalf("BudgetWaitMS = %d, want the hop's ~500 ms wait (elapsed %v)", resp.BudgetWaitMS, elapsed)
+	}
+	if resp.Hops != 1 {
+		t.Fatalf("Hops = %d, want 1", resp.Hops)
 	}
 }

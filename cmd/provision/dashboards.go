@@ -39,6 +39,13 @@ SELECT sum(CASE WHEN healthy AND ts > `+nowMicros+` - 90000000 THEN 1 ELSE 0 END
 	b.add(l.next(2*gridCols/3, 16), latencyPerSiteChart())
 	l.row()
 
+	b.add(l.next(gridCols/2, 18), latencySplitPerSiteChart())
+	b.add(l.next(gridCols/2, 18), latencySplitPerSiteTable())
+	l.row()
+
+	b.add(l.next(gridCols, 12), processingPerSite(""))
+	l.row()
+
 	b.add(l.next(gridCols, 14), decimals(1, table("Discovery per site",
 		"new counts; resurfaced = old articles rotated onto the homepage; unknown = no zoned publish time; startup = on the homepage when the crawler started (reported, not counted).",
 		`SELECT site AS x_axis_1,
@@ -172,6 +179,10 @@ FROM "crawler_articles" WHERE `+site+` AND class = 'new' GROUP BY x_axis_1 ORDER
 		"", "p50", "p90"))
 	l.row()
 
+	b.add(l.next(gridCols/2, 14), latencySplitOverTime(site))
+	b.add(l.next(gridCols/2, 14), latencySplitTable(site))
+	l.row()
+
 	b.add(l.next(gridCols/3, 9), table("Health (now)",
 		healthDesc,
 		`WITH lt AS (SELECT max(_timestamp) AS ts FROM "crawler_site_stats" WHERE `+site+`)
@@ -246,11 +257,11 @@ FROM "crawler_articles" WHERE `+site+` GROUP BY x_axis_1, breakdown_1 ORDER BY x
 		"class", "articles"))
 	l.row()
 
-	b.add(l.next(gridCols/3, 12), timeseries("line", "Article backlog",
-		"Articles found but not fetched yet. Growing = article fetches cannot keep up.",
-		`SELECT histogram(_timestamp, '1 minute') AS x_axis_1, max(queue_len) AS y_axis_1
+	b.add(l.next(gridCols/3, 12), timeseries("line", "Article queue",
+		"queue = new articles found but not fetched yet; oldest = minutes the longest-waiting one has waited since discovery. Both growing = article fetches cannot keep up (starvation): the queue part of the latency will follow.",
+		`SELECT histogram(_timestamp, '1 minute') AS x_axis_1, max(queue_len) AS y_axis_1, round(max(queue_oldest_s) / 60.0, 1) AS y_axis_2
 FROM "crawler_site_stats" WHERE `+site+` GROUP BY x_axis_1 ORDER BY x_axis_1`,
-		"", "queue"))
+		"", "queue", "oldest min"))
 	b.add(l.next(gridCols/3, 12), timeseries("line", "Homepage poll interval (s)",
 		"Seconds between homepage polls (EWMA): the floor on discovery delay for this source.",
 		`SELECT histogram(_timestamp, '1 minute') AS x_axis_1, round(avg(home_poll_interval_s), 1) AS y_axis_1
@@ -263,12 +274,7 @@ FROM "crawler_site_stats" WHERE `+site+` GROUP BY x_axis_1 ORDER BY x_axis_1`,
 		"", "budget %"))
 	l.row()
 
-	b.add(l.next(gridCols, 14), decimals(1, table("Latest new articles",
-		"Newest report first. report latency = published → reported; of it, discovery = published → URL found, queue wait = URL found → reported.",
-		`SELECT reported_at AS x_axis_1, title AS x_axis_2, url AS x_axis_3, published_at AS x_axis_4, discovered_at AS x_axis_5,
-  round(report_delay_s / 60.0, 1) AS y_axis_1, round(delay_s / 60.0, 1) AS y_axis_2, round(queue_wait_s / 60.0, 1) AS y_axis_3
-FROM "crawler_articles" WHERE `+site+` AND class = 'new' ORDER BY _timestamp DESC LIMIT 100`,
-		[]string{"reported", "title", "url", "published", "discovered"}, []string{"report latency min", "discovery min", "queue wait min"})))
+	b.add(l.next(gridCols, 18), latestNewArticles(site))
 	l.row()
 
 	b.add(l.next(gridCols, 12), table("Warnings, errors and health changes",
@@ -285,7 +291,7 @@ const nowMicros = `cast(to_unixtime(now()) AS BIGINT) * 1000000`
 // latestHealth is a CTE pair giving each site's newest stats row ("h":
 // site, healthy, health_reason, ts).
 const latestHealth = `lt AS (SELECT site, max(_timestamp) AS ts FROM "crawler_site_stats" GROUP BY site),
-h AS (SELECT s.site, s.healthy, s.health_state, s.health_reason, s._timestamp AS ts FROM "crawler_site_stats" s JOIN lt ON s.site = lt.site AND s._timestamp = lt.ts)`
+h AS (SELECT s.site, s.healthy, s.health_state, s.health_reason, s.queue_len, s.queue_oldest_s, s._timestamp AS ts FROM "crawler_site_stats" s JOIN lt ON s.site = lt.site AND s._timestamp = lt.ts)`
 
 // healthCase turns a newest stats row (healthy, health_state, ts) into OK /
 // STARTING / UNHEALTHY / STOPPED (no report for 90 s).
@@ -330,8 +336,22 @@ WHERE _timestamp > `+nowMicros+` - 90000000`))
 		`SELECT `+pollDelay+` AS y_axis_1 FROM "crawler_articles" WHERE class = 'new'`))
 	l.row()
 
+	b.add(l.next(gridCols/2, 7), metric("Articles queued now",
+		"New articles found but not fetched yet, all running workers (latest snapshot each). Rising over time = fetches falling behind: see Article queue per site.",
+		`WITH `+latestHealth+`
+SELECT sum(CASE WHEN ts > `+nowMicros+` - 90000000 THEN queue_len ELSE 0 END) AS y_axis_1 FROM h`))
+	b.add(l.next(gridCols/2, 7), decimals(1, metric("Oldest queued article now (min)",
+		"The longest any queued new article has waited since discovery, across running workers. Should stay near the article fetch interval; a steady climb = starvation somewhere (Workers table: oldest queued min).",
+		`WITH `+latestHealth+`
+SELECT round(max(CASE WHEN ts > `+nowMicros+` - 90000000 THEN queue_oldest_s ELSE 0 END) / 60.0, 1) AS y_axis_1 FROM h`)))
+	l.row()
+
 	b.add(l.next(gridCols/3, 16), latencyPerSiteTable())
 	b.add(l.next(2*gridCols/3, 16), latencyPerSiteChart())
+	l.row()
+
+	b.add(l.next(gridCols/2, 18), latencySplitPerSiteChart())
+	b.add(l.next(gridCols/2, 18), latencySplitPerSiteTable())
 	l.row()
 
 	b.add(l.next(gridCols, 20), decimals(1, table("Workers",
@@ -354,11 +374,24 @@ SELECT st.site AS x_axis_1,
   st.phase AS x_axis_4,
   st.rpm AS y_axis_1, st.req AS y_axis_2, round(st.util) AS y_axis_3,
   coalesce(ar.new_articles, 0) AS y_axis_4, round(ar.p50 / 60.0, 1) AS y_axis_5,
-  round(ar.poll_delay) AS y_axis_6, coalesce(ar.startup_articles, 0) AS y_axis_7
+  round(ar.poll_delay) AS y_axis_6, coalesce(ar.startup_articles, 0) AS y_axis_7,
+  h.queue_len AS y_axis_8, round(h.queue_oldest_s / 60.0, 1) AS y_axis_9
 FROM st LEFT JOIN ar ON st.site = ar.site LEFT JOIN h ON st.site = h.site
 ORDER BY x_axis_2 DESC, y_axis_4 DESC`,
 		[]string{"site", "health", "reason", "phase"},
-		[]string{"rpm limit", "requests sent", "budget %", "new articles", "report latency p50 min", "polling delay p50 s", "startup (not new)"})))
+		[]string{"rpm limit", "requests sent", "budget %", "new articles", "report latency p50 min", "polling delay p50 s", "startup (not new)", "queue now", "oldest queued min"})))
+	l.row()
+
+	b.add(l.next(gridCols/2, 12), timeseries("line", "Article queue per site",
+		"New articles found but not fetched yet, per site (max per minute). A line that keeps rising = that site's article fetches cannot keep up: an early warning of starvation, before it shows in the latency.",
+		`SELECT histogram(_timestamp, '1 minute') AS x_axis_1, site AS breakdown_1, max(queue_len) AS y_axis_1
+FROM "crawler_site_stats" GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,
+		"site", "queued"))
+	b.add(l.next(gridCols/2, 12), timeseries("line", "Oldest queued article per site (min)",
+		"Minutes the longest-waiting queued new article has waited since discovery (0 = queue empty). Rising steadily = starvation: the site's requests go elsewhere (source polls, discovery) or its rpm is too small for its volume.",
+		`SELECT histogram(_timestamp, '1 minute') AS x_axis_1, site AS breakdown_1, round(max(queue_oldest_s) / 60.0, 1) AS y_axis_1
+FROM "crawler_site_stats" GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,
+		"site", "oldest min"))
 	l.row()
 
 	b.add(l.next(gridCols/2, 12), timeseries("bar", "Articles reported, by class",

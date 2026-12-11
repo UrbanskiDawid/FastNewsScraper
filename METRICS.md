@@ -60,6 +60,15 @@ fetched too, with requests nothing new needs, and reported with
 | `reported_at` | time | when the record was emitted: the article page fetched and parsed, the article delivered. Every record (added 2026-12-11) |
 | `report_delay_s` | float | `reported_at − published_at` in seconds, **`new` only**: **the headline number**, publication → report. `= delay_s + queue_wait_s` |
 | `queue_wait_s` | float | `reported_at − discovered_at`: waiting in the article fetch queue plus the fetch. `new` only |
+| `dequeued_at` | time | when the worker took the article off the fetch queue (last attempt). Every record from 2026-12-11 on; see LATENCY.md for every part below |
+| `queue_s` | float | `dequeued_at − discovered_at`: waiting for a turn (other articles, source polls, challenge cool-offs) |
+| `budget_wait_s` | float | the article fetch held by the site's budget, every redirect hop summed |
+| `fetch_s` | float | `fetched_at − dequeued_at − budget_wait_s`: on the wire, redirect hops included |
+| `process_s` | float | `reported_at − fetched_at`: our processing. For new articles `queue_wait_s = queue_s + budget_wait_s + fetch_s + process_s` exactly |
+| `parse_ms` | float | one HTML pass: title, description, canonical, social tags (Open Graph, Twitter) and every date candidate (one pass, so timed together) |
+| `text_ms`, `classify_ms`, `published_ms`, `dedupe_ms` | float | main text extraction; article / not-article classification; choosing the publish time from the candidates (the timestamp); duplicate check |
+| `hops`, `attempts` | int | redirect hops of the article fetch; fetch attempts (> 1 after a challenge) |
+| `source_first_read` | bool | found on the finding source's first read (a source found late): no `poll_gap_s`, the discovery delay is unsplit |
 | `source_prev_seen` | time | the finding source's previous good answer (links, or 304 unchanged), which did not list the link yet: the link appeared after it. Absent for the first answer after the source's baseline (and for links found just after a deploy that predates this field) |
 | `poll_gap_s` | float | `discovered_at − source_prev_seen`: **the most our polling can have added** to the delay (about half of it on average). `new` only, when `source_prev_seen` is set (see *Discovery delay*) |
 | `site_lag_s` | float | `delay_s − poll_gap_s`, at least 0: **the least the site took** to list the article on that source after publishing it. Same conditions |
@@ -72,6 +81,10 @@ fetched too, with requests nothing new needs, and reported with
 | `template` | string | the URL's shape: host and path, digit tokens as `#`, a word slug as `{slug}` (`quote.eastmoney.com/unify/r/#.#`) |
 | `duplicate_of` | string | class `duplicate` only: the URL the article was first fetched under |
 
+**Where the latency goes.** For a new article
+`report_delay_s = site_lag_s + poll_gap_s (or delay_s when unsplit) + queue_s + budget_wait_s + fetch_s + process_s`.
+Each part, how it is measured, whose it is and what lowers it: **LATENCY.md**. Dashboards: *Where the latency goes* (Overview, Workers, Site), *Latest new articles* (Site), *Our processing per stage* (Overview); terminal: `latencyreport`.
+
 ### `crawler_site_stats` — one snapshot per site every 30 s (`stats.jsonl`)
 State that individual requests and articles cannot show.
 
@@ -82,6 +95,7 @@ State that individual requests and articles cannot show.
 | `requests_last_min` | int | requests granted in the last 60 s |
 | `budget_util_pct` | float | `requests_last_min ÷ allowed per minute × 100`; allowed = 60 in setup, `rpm_limit` in steady state |
 | `queue_len` | int | articles discovered but not fetched yet (backlog) |
+| `queue_oldest_s` | float | seconds the oldest queued new article has waited since discovery (0 = empty). Rising with `queue_len` = starvation, an early warning before the latency shows it |
 | `seen_urls` | int | article URLs known, baseline included |
 | `backlog_len` | int | startup articles not fetched yet |
 | `home_polls` | int | successful homepage polls |

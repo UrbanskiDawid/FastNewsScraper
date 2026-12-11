@@ -22,6 +22,11 @@ type Response struct {
 	// WireMS is the time on the wire, every hop summed: from each budget
 	// grant to its body read, without the waits for the budget.
 	WireMS int64 `json:"wire_ms"`
+	// BudgetWaitMS is the time spent waiting for the site's budget before
+	// each hop, summed: the request was ready but the rate limit held it.
+	BudgetWaitMS int64 `json:"budget_wait_ms"`
+	// Hops is the number of redirect hops followed (0 = answered directly).
+	Hops int `json:"hops"`
 }
 
 // Transport fetches one URL. HTTP is the network implementation; tests
@@ -83,12 +88,14 @@ func (h *HTTP) Get(ctx context.Context, rawURL string) (*Response, error) {
 		return nil, ErrNoBudget
 	}
 	cur := rawURL
-	var wire time.Duration
+	var wire, waited time.Duration
 	for hop := 0; ; hop++ {
+		asked := time.Now()
 		start, err := b.Wait(ctx) // log the grant time: spacing is measured from it
 		if err != nil {
 			return nil, err
 		}
+		waited += start.Sub(asked)
 		resp, body, err := h.roundTrip(ctx, cur)
 		wire += time.Since(start)
 		h.log(ctx, b, hop, cur, resp, len(body), start, err)
@@ -114,6 +121,9 @@ func (h *HTTP) Get(ctx context.Context, rawURL string) (*Response, error) {
 			FetchedAt: time.Now(),
 			Body:      body,
 			WireMS:    wire.Milliseconds(),
+			// Budget waits and hops, for the article latency split (LATENCY.md).
+			BudgetWaitMS: waited.Milliseconds(),
+			Hops:         hop,
 		}, nil
 	}
 }
