@@ -348,11 +348,20 @@ deploy (the `provision` service in `docker-compose.yml`). Edits made in the UI
 are overwritten on the next deploy; put changes in the code. Default range: the
 last 3 hours; refresh every 60 s.
 
+**Latency is the headline metric.** On the dashboards, *discovery latency* means
+the discovery delay (`delay_s`, publication → discovery, `new` articles; see
+*Discovery delay*), always shown in **minutes** with one decimal. Every board
+opens with it: as tiles (p50, p90), as a per-site number (*Discovery latency per
+site*) and as a per-site plot (*Discovery latency p50 per site*, 15-min buckets).
+HTTP round-trip time is called *response time* (`ms`) so the two are not confused.
+
 **Crawler · Workers** (newest run only, refresh 30 s): start here
 - Tiles: healthy workers · workers running · new articles discovered · startup
-  articles (not new) · requests sent · delay p50 (min).
+  articles (not new) · requests sent · latency p50 (min) · latency p90 (min).
+- *Discovery latency per site*: new articles, latency p50 / p90 (min), late %;
+  worst site first · *Discovery latency p50 per site (min)*: one line per site.
 - *Workers*: one row per site: health (OK / STARTING / UNHEALTHY / STOPPED) and reason, phase,
-  rpm limit, requests sent, budget % (last 2 min), new articles, delay p50 (min),
+  rpm limit, requests sent, budget % (last 2 min), new articles, latency p50 / p90 (min),
   startup (not new).
 - *Articles reported, by class* (10-min buckets) · *Requests sent per minute*.
 
@@ -363,15 +372,16 @@ Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
 
 **Crawler · Overview** (all sites)
 - Health: tile *Healthy workers (now)*, table *Worker health (now)* (health + reason per site), chart *Healthy workers over time*.
-- Tiles: new articles · delay p50 · requests · non-200 %.
-- *Discovery per site*: new / resurfaced / unknown / future, delay p50/p90, % with
+- Tiles: new articles · latency p50 (min) · requests · non-200 %.
+- *Discovery latency per site* and *Discovery latency p50 per site (min)*: as on Workers.
+- *Discovery per site*: new / resurfaced / unknown / future, latency p50/p90 (min), % with
   publish time. Read: lots of `resurfaced` and few `new` = the homepage rotates
   old stories; that is not discovery.
 - *Best source per site (now)*: the source each site counts on, sources active / found, discovery requests.
 - *Coverage per site (now)*: coverage % (capture–recapture) with seen / estimated and the sources compared,
   single-source %, late %, text %. Sorted by coverage, lowest first.
 - *Budget and health per site*: rpm limit, requests (homepage / feed, sitemap
-  / discovery / article / redirect hops), ok % (200 or 304), latency. Sorted by ok %, worst first.
+  / discovery / article / redirect hops), ok % (200 or 304), response time. Sorted by ok %, worst first.
 - *New articles per site* over time; *Budget utilisation %*; *Requests per
   minute*; *Non-200 responses* per site.
 
@@ -382,15 +392,17 @@ Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
 ![Healthy workers over time](docs/img/overview-health-over-time.png)
 
 **Crawler · Site** (pick the site at the top)
+- Tiles: latency p50 (min) · latency p90 (min) · new articles · late %.
+- *Discovery latency (min)*: p50 / p90, 15-min buckets, full width.
 - Health: *Health (now)* (OK / STARTING / UNHEALTHY / STOPPED + reason), *Healthy (1 = ok)* per minute; health changes are listed in *Warnings, errors and health changes*.
 - *Sources (now)*: every source with kind, state, how it was found, first share, lead, lag,
   first / later finds, new/h, budget %, polls, 304 %; BEST marks the one it counts on.
 - *New articles by source kind* (which kind found each first) · *Budget share by source* (the scheduler moving polls).
 - *Requests per minute vs limit*: requests should sit on the limit line.
-- *Requests by kind*, *Status codes*, *Latency*.
-- *Articles by class*, *Discovery delay* p50/p90.
+- *Requests by kind*, *Status codes*, *HTTP response time (ms)*.
+- *Articles by class*.
 - *Article backlog*, *Homepage poll interval*, *Budget utilisation %*.
-- *Latest new articles* (with delay) and *Warnings and errors*.
+- *Latest new articles* (with latency in min) and *Warnings and errors*.
 
 Shown for chosun.com:
 

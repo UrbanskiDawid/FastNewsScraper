@@ -188,3 +188,9 @@ func table(title, desc, sql string, xs, ys []string) panel {
 func timeseries(typ, title, desc, sql, br string, ys ...string) panel {
 	return sqlPanel(typ, title, desc, sql, []string{"time"}, br, ys)
 }
+
+// decimals sets how many decimals a panel shows (sqlPanel defaults to 0).
+func decimals(n int, p panel) panel {
+	p.Config["decimals"] = n
+	return p
+}
