@@ -170,6 +170,69 @@ func ResolvePublished(dates []page.Date, locale, rawURL string, fetched time.Tim
 	return Published{At: fetched, Source: SrcFetched}, why
 }
 
+// Modified is a resolved modification time.
+type Modified struct {
+	At     time.Time
+	Raw    string // the value as written
+	Source string // where on the page: ModJSONLD, ModMeta or ModTime
+	Zone   string // set when the value had no zone: where the zone came from (Zone*)
+}
+
+// Where a modification time came from, in the order they are tried.
+const (
+	ModJSONLD = "jsonld" // schema.org dateModified
+	ModMeta   = "meta"   // <meta> article:modified_time, og:updated_time, last-modified, …
+	ModTime   = "time"   // <time itemprop="dateModified">
+)
+
+var modRank = []string{ModJSONLD, ModMeta, ModTime}
+
+// modOrigin says where on the page a modified date (Source SrcModified) was
+// found, from its Key.
+func modOrigin(d page.Date) string {
+	switch d.Key {
+	case page.KeyLDModified:
+		return ModJSONLD
+	case page.KeyTimeModified:
+		return ModTime
+	}
+	return ModMeta
+}
+
+// ResolveModified picks the article's last modification time from the
+// modified dates on its page: structured data first (JSON-LD dateModified),
+// then <meta>, then <time itemprop="dateModified">, as for the publish
+// time. Values without a zone are read in the zone ResolvePublished uses.
+// A candidate is skipped when it does not parse, is only a day, is later
+// than fetched + FutureSlack (a zone bug: youm7 labels Cairo time "Z") or
+// earlier than the publish time − FutureSlack. ok is false when the page
+// gives none that holds.
+func ResolveModified(dates []page.Date, locale string, fetched time.Time, pub Published, site sites.Site) (m Modified, ok bool) {
+	loc, zoneFrom := pickZone(dates, locale, site)
+	for _, origin := range modRank {
+		for _, d := range dates {
+			if d.Source != page.SrcModified || modOrigin(d) != origin {
+				continue
+			}
+			t, zoned, day, parsed := parseAny(d.Value, loc)
+			switch {
+			case !parsed, day, t.Year() < 1995:
+				continue
+			case !fetched.IsZero() && t.After(fetched.Add(FutureSlack)):
+				continue
+			case pub.Real() && !pub.Day && t.Before(pub.At.Add(-FutureSlack)):
+				continue
+			}
+			m = Modified{At: t, Raw: d.Value, Source: origin}
+			if !zoned {
+				m.Zone = zoneFrom
+			}
+			return m, true
+		}
+	}
+	return Modified{}, false
+}
+
 // refineDay looks for the time of day of a publish day: a page often gives
 // the day in its metadata (ce.cn <meta name="publishdate" content="2024-01-15">)
 // and the full time only in a lower-ranked place (the byline text

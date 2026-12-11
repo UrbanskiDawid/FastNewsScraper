@@ -63,7 +63,13 @@ func (w *Worker) duplicateOf(asked string, r *Record, finalURL string) (articleR
 			dup, found = ref, true
 		}
 	}
-	canon := w.canonicalKey(r.Canonical)
+	// Only the page's own <link rel="canonical"> counts here: the og:url and
+	// final-URL fallbacks of PickCanonical say nothing new about identity
+	// (the final URL is already one of ids).
+	canon := ""
+	if r.CanonicalSource == "link" {
+		canon = w.canonicalKey(r.Canonical)
+	}
 	if canon != "" && !found {
 		// Titles must agree, unless the canonical is the asked URL without
 		// its query: then the page itself says the query changes nothing

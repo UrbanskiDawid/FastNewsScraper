@@ -48,12 +48,18 @@ fetched too, with requests nothing new needs, and reported with
 | `source_title` | string | the title that source gave the link: link text, feed item title, sitemap `news:title` |
 | `discovered_at` | time | **when the link was first seen**: the discovery time |
 | `fetched_at`, `status`, `error` | | the article fetch |
-| `canonical`, `title`, `description` | string | from `<head>` |
+| `final_url` | string | the article's address after redirects (status 200) |
+| `canonical` | string | the article's canonical URL, **set on every parsed article** (see *Canonical URL* below) |
+| `canonical_source` | string | where `canonical` came from: `link` (`<link rel="canonical">`), `og` (`og:url`), `jsonld` (JSON-LD `mainEntityOfPage`) or `final` (`final_url`, tracking parameters removed) |
+| `title`, `description` | string | from `<head>` |
 | `headline` | string | text of the page's first `<h1>` |
 | `published`, `modified` | string | publish/modify time exactly as the page (or URL) writes it |
+| `modified_at` | time | resolved last modification time (see *Modification time* below); absent when the page gives none |
+| `modified_source`, `modified_zone` | string | where `modified_at` came from (`jsonld`, `meta`, `time`); where its zone came from when the value had none (`page`, `tz`, `locale`, `tld`) |
 | `published_source` | string | where `published_at` came from (see *Publish time* below): `jsonld`, `meta`, `feed` (the time the feed or sitemap gave for the link, used when the page's own structured data has none), `time_pub`, `url`, `time`, `text`, `url_day`, `modified`, or `fetched` = fallback |
 | `published_zone` | string | set when the value had no zone: where the zone came from (`page`, `tz`, `locale`, `tld`) |
-| `social_*` | string | Open Graph and Twitter card tags (`social_og_title`, …) |
+| `social_*` | string | Open Graph (`og:*` and its `article:*` properties: `article:section`, `article:tag`, `article:author`, …) and Twitter card (`twitter:*`) tags, the first value of each (`social_og_title`, `social_article_section`, …) |
+| `social_multi_*` | []string | every distinct value, in page order, of a tag the page gives more than once with different values (`social_multi_article_tag`, `social_multi_og_image`) |
 | `class` | string | `new`, `resurfaced`, `unknown` or `future` (below) |
 | `published_at` | time | resolved publish time; **always set**: the fetch time when nothing usable was found (`published_source: fetched`) |
 | `delay_s` | float | `discovered_at − published_at` in seconds, **`new` only**: the discovery part of the report latency |
@@ -564,13 +570,41 @@ unblocks the template. Skipping more than 15% of a site's links logs a warning.
 On the runs of 10 Dec 2026 it skipped 2% of links, all of them eastmoney quote and
 app pages, and no article.
 
+### Canonical URL (`page.PickCanonical`)
+Every parsed article gets one. The first candidate that, resolved against the
+page's final URL (relative and `//host/…` hrefs included), is an http(s) URL
+other than a bare site root (a homepage canonical on an article is a site bug)
+wins, fragment dropped:
+
+1. `link`: `<link rel="canonical">` (`rel` may hold more tokens)
+2. `og`: `og:url` (sina.com.cn and biobiochile.cl have no canonical tag)
+3. `jsonld`: JSON-LD `mainEntityOfPage` (string or `{"@id": …}`; not `url`, which often names a logo)
+4. `final`: the final URL itself, tracking parameters removed (eastmoney.com and ce.cn give none of the above)
+
+A canonical on another site is kept: it is what the page declares. Only a
+`link` canonical on the same site counts for *One article, one record*.
+
+### Modification time (`internal/measure.ResolveModified`)
+Every modified time on the page is a candidate: JSON-LD `dateModified`, a
+`<meta>` whose name says modified (`article:modified_time`,
+`og:updated_time`, `lastmod`, …) and `<time itemprop="dateModified">`. They
+are tried in that order (structured data first, as for the publish time;
+chosun, antaranews, indiatimes, cnnbrasil, newindianexpress and zaobao give
+it only in JSON-LD), read like publish times (zoneless values in the same
+zone, `modified_zone`), and skipped when only a day, later than fetch time +
+10 min (youm7's meta labels Cairo time `Z`; its JSON-LD has the zone) or
+earlier than the publish time − 10 min. The first that holds is
+`modified_at`, written as found in `modified`. A modified time never counts as
+a publish time unless nothing else is on the page (step 8 above, and the
+class is then `unknown`).
+
 ## One article, one record
 
 A site can show one article under several URLs: a redirect alias
 (antaranews `/berita/<id>` → `/video/<id>`), a query the site adds for its own
 tracking (udn `?from=…`, elmundo `?activate-overlay=true`) or a slug edited after
 publication. After each fetch the worker records the article's identities (the
-URL asked for, the redirect target, its same-site canonical). A later fetch that
+URL asked for, the redirect target, its same-site `<link rel="canonical">`). A later fetch that
 lands on one of them is reported with class `duplicate` and never counted; a
 canonical only merges when the titles agree too, so a site that gives every
 page one canonical cannot fold articles together. A link whose key is already an

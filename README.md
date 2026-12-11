@@ -1,9 +1,10 @@
 # News discovery crawler
 
 Finds new articles on a list of news sites as soon as they are published,
-within each site's request budget, and emits each one parsed: canonical URL,
-discovery time, publish and modify time, title, description, Open Graph and
-Twitter tags, and main text. It starts from nothing but the domain names in
+within each site's request budget, and emits each one parsed: canonical URL
+(the page's canonical, else `og:url`, else the final URL), discovery time,
+publish and modify time, title, description, Open Graph (with `article:*`)
+and Twitter tags, and main text. It starts from nothing but the domain names in
 `sites.yaml`, and learns per site where new articles show up first and where
 to spend each request. It measures its own delay and coverage while it runs.
 

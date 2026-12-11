@@ -183,3 +183,46 @@ func TestDedupeSurvivesRestart(t *testing.T) {
 		t.Fatalf("restored worker refetched a known article: %v", s.gets)
 	}
 }
+
+// Every parsed record carries a canonical URL: the page's own when it has
+// one, else its address after redirects (eastmoney.com, ce.cn have none).
+func TestRecordCanonicalAndFinalURL(t *testing.T) {
+	s := &pageSite{
+		redirects: map[string]string{"https://example.com/berita/1": "https://example.com/video/1"},
+		pages: map[string][2]string{
+			"https://example.com/video/1":  {"", "Video one about the news"},
+			"https://example.com/story/2":  {"https://example.com/story/2", "Story two about the news"},
+			"https://example.com/story/3x": {"/story/3", "Story three about the news"},
+		},
+	}
+	w, out := dedupeWorker(s)
+	fetchAll(w, "https://example.com/berita/1", "https://example.com/story/2", "https://example.com/story/3x")
+	want := []struct{ final, canonical, source string }{
+		{"https://example.com/video/1", "https://example.com/video/1", "final"},
+		{"https://example.com/story/2", "https://example.com/story/2", "link"},
+		{"https://example.com/story/3x", "https://example.com/story/3", "link"}, // relative, resolved
+	}
+	if len(*out) != len(want) {
+		t.Fatalf("got %d records, want %d", len(*out), len(want))
+	}
+	for i, r := range *out {
+		if r.FinalURL != want[i].final || r.Canonical != want[i].canonical || r.CanonicalSource != want[i].source {
+			t.Errorf("%s: final %q canonical %q (%s), want %q %q (%s)", r.URL,
+				r.FinalURL, r.Canonical, r.CanonicalSource, want[i].final, want[i].canonical, want[i].source)
+		}
+	}
+}
+
+// A page without a canonical tag gets its final URL as canonical; that
+// fallback must not make dedupe merge anything new.
+func TestFinalURLCanonicalDoesNotMerge(t *testing.T) {
+	s := &pageSite{pages: map[string][2]string{
+		"https://example.com/a/1": {"", "Same title on both pages"},
+		"https://example.com/a/2": {"", "Same title on both pages"},
+	}}
+	w, out := dedupeWorker(s)
+	fetchAll(w, "https://example.com/a/1", "https://example.com/a/2")
+	if got := classes(*out); len(got) != 2 || got[0] != measure.ClassNew || got[1] != measure.ClassNew {
+		t.Errorf("classes = %v, want two new articles", got)
+	}
+}

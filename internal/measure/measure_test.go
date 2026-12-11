@@ -138,3 +138,58 @@ func TestResolveRejectsZonelessWithReason(t *testing.T) {
 		t.Errorf("why = %q", why)
 	}
 }
+
+// The cases follow pages of the crawled sites as they were on 11 Dec 2026.
+func TestResolveModified(t *testing.T) {
+	fetched := time.Date(2026, 12, 11, 6, 0, 0, 0, time.UTC)
+	com := sites.Site{Domain: "example.com"}
+	cases := []struct {
+		name, html string
+		site       sites.Site
+		want, src  string // want "" = none
+		zone       string
+	}{
+		{"JSON-LD only (chosun, antaranews, indiatimes, cnnbrasil, newindianexpress, zaobao)",
+			`<script type="application/ld+json">{"@type":"NewsArticle","datePublished":"2026-12-11T05:00:00.000Z","dateModified":"2026-12-11T05:23:23.219Z"}</script>`,
+			com, "2026-12-11T05:23:23.219Z", ModJSONLD, ""},
+		{"meta only (bbc)",
+			`<meta property="article:published_time" content="2026-12-11T04:00:00Z"><meta property="article:modified_time" content="2026-12-11T04:22:31.312Z">`,
+			com, "2026-12-11T04:22:31.312Z", ModMeta, ""},
+		{"youm7: meta labels Cairo time Z, JSON-LD has the zone: JSON-LD wins",
+			`<meta property="article:modified_time" content="2026-12-11T07:19:58Z"><script type="application/ld+json">{"datePublished":"2026-12-11T07:00:00+02:00","dateModified":"2026-12-11T07:19:58+02:00"}</script>`,
+			com, "2026-12-11T05:19:58Z", ModJSONLD, ""},
+		{"youm7 without JSON-LD: the false Z is after the fetch time, skipped",
+			`<meta property="article:modified_time" content="2026-12-11T07:19:58Z">`,
+			com, "", "", ""},
+		{"<time itemprop=dateModified> when nothing else",
+			`<body><time itemprop="dateModified" datetime="2026-12-11T05:40:00Z">5:40</time></body>`,
+			com, "2026-12-11T05:40:00Z", ModTime, ""},
+		{"zoneless meta: read in the locale's zone",
+			`<html lang="ko"><head><meta name="lastmod" content="2026-12-11 14:10:00"></head></html>`,
+			com, "2026-12-11T05:10:00Z", ModMeta, ZoneLocale},
+		{"before the publish time: skipped, the next one wins",
+			`<script type="application/ld+json">{"datePublished":"2026-12-11T05:00:00Z","dateModified":"2026-12-10T20:00:00Z"}</script><meta property="og:updated_time" content="2026-12-11T05:30:00Z">`,
+			com, "2026-12-11T05:30:00Z", ModMeta, ""},
+		{"a bare day is not a modification time",
+			`<meta name="last-modified" content="2026-12-11">`,
+			com, "", "", ""},
+		{"none on the page",
+			`<meta property="article:published_time" content="2026-12-11T05:00:00Z">`,
+			com, "", "", ""},
+	}
+	for _, c := range cases {
+		a, _ := page.ParseArticleTimed([]byte(c.html), "text/html; charset=utf-8")
+		pub, _ := ResolvePublished(a.Dates, a.Locale, "https://example.com/a-b-c-d", fetched, c.site)
+		m, ok := ResolveModified(a.Dates, a.Locale, fetched, pub, c.site)
+		got := ""
+		if ok {
+			got = m.At.UTC().Format(time.RFC3339Nano)
+			if m.Raw == "" {
+				t.Errorf("%s: no raw value", c.name)
+			}
+		}
+		if got != c.want || m.Source != c.src || m.Zone != c.zone {
+			t.Errorf("%s: got %q (%s, zone %q), want %q (%s, zone %q); dates %+v", c.name, got, m.Source, m.Zone, c.want, c.src, c.zone, a.Dates)
+		}
+	}
+}

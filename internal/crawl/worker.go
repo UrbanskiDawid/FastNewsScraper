@@ -34,8 +34,10 @@ type Record struct {
 	Baseline     bool      `json:"baseline"` // on the first poll: existed before the run; reported (class startup), does not count
 	DiscoveredAt time.Time `json:"discovered_at"`
 	FetchedAt    time.Time `json:"fetched_at,omitzero"`
-	Status       int       `json:"status,omitempty"`
-	Error        string    `json:"error,omitempty"`
+	// FinalURL is the article's address after redirects (status 200 only).
+	FinalURL string `json:"final_url,omitempty"`
+	Status   int    `json:"status,omitempty"`
+	Error    string `json:"error,omitempty"`
 	page.Article
 	// Derived (internal/measure): Class is new, resurfaced, future or
 	// unknown; DelayS (discovered − published, seconds) is set for new only.
@@ -47,7 +49,15 @@ type Record struct {
 	PublishedSource string    `json:"published_source,omitempty"`
 	PublishedZone   string    `json:"published_zone,omitempty"` // the value had no zone: page, tz, locale or tld supplied it
 	PublishedDay    bool      `json:"-"`                        // only the day is known: measure.Classify reads it (not emitted)
-	DelayS          *float64  `json:"delay_s,omitempty"`
+	// ModifiedAt is the page's last modification time, resolved like the
+	// publish time (measure.ResolveModified); Modified is its value as
+	// written. ModifiedSource is where it came from (jsonld, meta, time),
+	// ModifiedZone where its zone came from when it had none. Unset when
+	// the page gives none.
+	ModifiedAt     time.Time `json:"modified_at,omitzero"`
+	ModifiedSource string    `json:"modified_source,omitempty"`
+	ModifiedZone   string    `json:"modified_zone,omitempty"`
+	DelayS         *float64  `json:"delay_s,omitempty"`
 	// The delay split (new only, when the source had answered before):
 	// SourcePrevSeen is the source's previous good answer, which did not
 	// list the link yet. PollGapS = discovered − that: the most our polling
@@ -560,6 +570,8 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 		if resp.Status == 200 {
 			var pt page.Timing
 			r.Article, pt = page.ParseArticleTimed(resp.Body, resp.Header.Get("Content-Type"))
+			r.FinalURL = resp.FinalURL
+			r.Canonical, r.CanonicalSource = page.PickCanonical(r.Article, resp.FinalURL)
 			r.Headline = r.Article.H1
 			t.parse, t.text = &pt.ParseMS, &pt.TextMS
 			start := time.Now()
@@ -652,7 +664,8 @@ func (w *Worker) skip(u string) {
 
 // resolvePublished sets r's publish time from the page's dates and URL
 // (rules: measure.ResolvePublished). There is always one: without a usable
-// date it is the fetch time, and that is logged as an error.
+// date it is the fetch time, and that is logged as an error. It also sets
+// the modification time when the page gives one (measure.ResolveModified).
 func (w *Worker) resolvePublished(r *Record) {
 	fetched := r.FetchedAt
 	if fetched.IsZero() {
@@ -665,6 +678,9 @@ func (w *Worker) resolvePublished(r *Record) {
 			why = fmt.Sprintf("fetch failed (status %d %s)", r.Status, r.Error)
 		}
 		slog.Error("no publish time, using fetch time", "site", w.site.Domain, "url", r.URL, "why", why)
+	}
+	if m, ok := measure.ResolveModified(r.Dates, r.Locale, fetched, p, w.site); ok {
+		r.Modified, r.ModifiedAt, r.ModifiedSource, r.ModifiedZone = m.Raw, m.At, m.Source, m.Zone
 	}
 }
 
