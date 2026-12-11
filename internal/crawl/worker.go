@@ -44,11 +44,19 @@ type Record struct {
 	PublishedDay    bool      `json:"published_day,omitempty"`  // only the day is known
 	PublishedZone   string    `json:"published_zone,omitempty"` // the value had no zone: page, tz, locale or tld supplied it
 	DelayS          *float64  `json:"delay_s,omitempty"`
-	HasPublished    bool      `json:"has_published"`
-	HasCanonical    bool      `json:"has_canonical"`
-	HasOG           bool      `json:"has_og"`
-	HasText         bool      `json:"has_text"`           // main text found (page.MainText)
-	TextLen         int       `json:"text_len,omitempty"` // its length in characters
+	// The delay split (new only, when the source had answered before):
+	// SourcePrevSeen is the source's previous good answer, which did not
+	// list the link yet. PollGapS = discovered − that: the most our polling
+	// can have added. SiteLagS = delay − poll gap, at least 0: the least
+	// the site took to list the link after publishing it.
+	SourcePrevSeen time.Time `json:"source_prev_seen,omitzero"`
+	PollGapS       *float64  `json:"poll_gap_s,omitempty"`
+	SiteLagS       *float64  `json:"site_lag_s,omitempty"`
+	HasPublished   bool      `json:"has_published"`
+	HasCanonical   bool      `json:"has_canonical"`
+	HasOG          bool      `json:"has_og"`
+	HasText        bool      `json:"has_text"`           // main text found (page.MainText)
+	TextLen        int       `json:"text_len,omitempty"` // its length in characters
 	// Late: a new article found more than measure.LateAfter after it was
 	// published (coverage signal, see METRICS.md).
 	Late bool `json:"late"`
@@ -119,7 +127,8 @@ type pending struct {
 	anchor        string // the link's text on the homepage
 	baseline      bool
 	discoveredAt  time.Time
-	challenged    int // times the fetch hit a challenge; dropped after maxChallenged
+	prevSeen      time.Time // the source's previous good answer, which did not list it; zero if unknown
+	challenged    int       // times the fetch hit a challenge; dropped after maxChallenged
 }
 
 // maxChallenged: an article that answered a challenge this often is skipped.
@@ -493,7 +502,7 @@ func (w *Worker) checkStale(now time.Time) {
 
 func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 	r := Record{Site: w.site.Domain, URL: p.url, Source: p.source, SourceKind: p.sourceKind,
-		Baseline: p.baseline, DiscoveredAt: p.discoveredAt}
+		Baseline: p.baseline, DiscoveredAt: p.discoveredAt, SourcePrevSeen: p.prevSeen}
 	if sg := w.seen[page.Key(p.url)]; sg != nil {
 		r.SeenBy = sg.sources
 	}
@@ -542,7 +551,7 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 	w.derive(&r)
 	if isDup {
 		w.markDuplicate(p.url, dup)
-		r.Class, r.DelayS, r.Late, r.DuplicateOf = measure.ClassDuplicate, nil, false, dup.URL
+		r.Class, r.DelayS, r.PollGapS, r.SiteLagS, r.Late, r.DuplicateOf = measure.ClassDuplicate, nil, nil, nil, false, dup.URL
 	}
 	w.classes[r.Class]++
 	w.cfg.Emit(r)
@@ -591,6 +600,11 @@ func (w *Worker) derive(r *Record) {
 	if class == measure.ClassNew {
 		d := delay.Seconds()
 		r.DelayS = &d
+		if !r.SourcePrevSeen.IsZero() && r.DiscoveredAt.After(r.SourcePrevSeen) {
+			gap := r.DiscoveredAt.Sub(r.SourcePrevSeen).Seconds()
+			lag := max(d-gap, 0)
+			r.PollGapS, r.SiteLagS = &gap, &lag
+		}
 	}
 	r.HasPublished = r.PublishedSource != "" && r.PublishedSource != measure.SrcFetched
 	r.HasCanonical = r.Canonical != ""

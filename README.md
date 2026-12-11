@@ -138,7 +138,7 @@ then 1 min on the second strike, and resumed on the first good answer.*
 | question | measure | where |
 |---|---|---|
 | how fast? | **delay** = discovered − published, for articles published after the run started (p50/p90 per site and per source kind) | `delay_s`, dashboards |
-| how fast *could* it be? | the best source's poll interval: the floor the budget allows. When p50 is close to it, the site is budget-bound | `home_poll_interval_s`, sources `budget_share_pct` |
+| how fast *could* it be? | each new article's delay split into **poll gap** (time since the finding source's previous answer: the most our polling added) and **site lag** (the rest: the least the site took to list it). Poll gap ≈ delay: budget-bound; site lag ≫ poll gap: the source is slow, find a faster one | `poll_gap_s`, `site_lag_s`; `home_poll_interval_s`, sources `budget_share_pct` |
 | how complete? | **coverage** by capture–recapture between the two sources sharing the most new articles; **late %** (found > 30 min after publication); **single-source %** | `coverage_pct`, `late`, *Coverage per site* |
 | does it only count new articles? | each article is classed `new` / `resurfaced` / `startup` / `future` / `unknown` from a publish time resolved from JSON-LD, meta, `<time>`, URL and text, with the time zone inferred from the page, locale or TLD | `class`, `published_source`, `published_zone` |
 | within budget? | every request logged with its grant time | `requests.jsonl`, `crawler_requests` |

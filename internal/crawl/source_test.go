@@ -231,3 +231,46 @@ func TestWorkerCoverage(t *testing.T) {
 		t.Fatalf("single source %.1f%%, want 60", s.SingleSourcePct)
 	}
 }
+
+// TestDelaySplit: a link first listed on a feed's third answer was absent
+// from its second, so the poll gap runs from that answer, a 304 counts as
+// an answer, and the rest of the delay is the site's lag.
+func TestDelaySplit(t *testing.T) {
+	captureLog(t)
+	t0 := time.Now().Add(-time.Hour)
+	w := New(sites.Site{Domain: "example.com", RPM: 5}, Config{NoDiscovery: true, RunStart: t0.Add(-time.Minute)})
+	feed := newSource(KindFeed, "https://example.com/rss", "test", t0)
+	w.srcs = append(w.srcs, feed)
+	w.ingest(feed, homeItems("old"), t0)                          // baseline
+	feed.LastSeen = t0.Add(2 * time.Minute)                       // a 304 at +2 min
+	w.ingest(feed, homeItems("old", "n1"), t0.Add(3*time.Minute)) // found at +3 min
+	if len(w.queue) != 1 || !w.queue[0].prevSeen.Equal(t0.Add(2*time.Minute)) {
+		t.Fatalf("queue %+v", w.queue)
+	}
+	if !feed.LastSeen.Equal(t0.Add(3 * time.Minute)) {
+		t.Fatalf("LastSeen %v", feed.LastSeen)
+	}
+	// Published at +1 min (zoned JSON-LD): delay 120 s = 60 s poll gap + 60 s site lag.
+	r := Record{DiscoveredAt: t0.Add(3 * time.Minute), SourcePrevSeen: w.queue[0].prevSeen,
+		PublishedAt: t0.Add(time.Minute), PublishedSource: "jsonld"}
+	w.derive(&r)
+	if r.DelayS == nil || r.PollGapS == nil || r.SiteLagS == nil {
+		t.Fatalf("class %s delay %v gap %v lag %v", r.Class, r.DelayS, r.PollGapS, r.SiteLagS)
+	}
+	if *r.DelayS != 120 || *r.PollGapS != 60 || *r.SiteLagS != 60 {
+		t.Fatalf("delay %v gap %v lag %v, want 120 60 60", *r.DelayS, *r.PollGapS, *r.SiteLagS)
+	}
+	// Published inside the gap: the site lag is 0, not negative.
+	r = Record{DiscoveredAt: t0.Add(3 * time.Minute), SourcePrevSeen: t0.Add(2 * time.Minute),
+		PublishedAt: t0.Add(150 * time.Second), PublishedSource: "jsonld"}
+	w.derive(&r)
+	if r.SiteLagS == nil || *r.SiteLagS != 0 || *r.PollGapS != 60 {
+		t.Fatalf("gap %v lag %v, want 60 0", r.PollGapS, r.SiteLagS)
+	}
+	// No earlier answer: no split.
+	r = Record{DiscoveredAt: t0.Add(3 * time.Minute), PublishedAt: t0.Add(time.Minute), PublishedSource: "jsonld"}
+	w.derive(&r)
+	if r.PollGapS != nil || r.SiteLagS != nil {
+		t.Fatalf("split without a previous answer: %v %v", r.PollGapS, r.SiteLagS)
+	}
+}

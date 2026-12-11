@@ -54,6 +54,7 @@ type Source struct {
 	leadN, lagN                             int
 	CostMS                                  float64
 	LastPoll                                time.Time
+	LastSeen                                time.Time // when its last good answer (links, or 304) arrived: what it lists then is known
 	Baselined                               bool      // its first good response is the baseline: those URLs never count
 	BaselinedAt                             time.Time // when that was (coverage counts only articles found after it)
 	SiteNewAtBaseline                       int       // the site's new links (Worker.newLinks) at that time (retire.go)
@@ -174,6 +175,7 @@ type found struct {
 // baseline that a feed dates after the run start is still new.
 func (w *Worker) ingest(s *Source, items []found, now time.Time) (queued int) {
 	baseline := !s.Baselined
+	prevSeen := s.LastSeen // the link was not there then: it appeared after this
 	newHere := 0
 	cut := w.cfg.RunStart.Add(-oldSlack)
 	// Items near the top of a page or feed tend to be newest; queue them
@@ -213,7 +215,7 @@ func (w *Worker) ingest(s *Source, items []found, now time.Time) (queued int) {
 			w.skip(u)
 			continue
 		}
-		p := pending{url: u, anchor: it.title, source: s.URL, sourceKind: s.Kind, discoveredAt: now}
+		p := pending{url: u, anchor: it.title, source: s.URL, sourceKind: s.Kind, discoveredAt: now, prevSeen: prevSeen}
 		if !it.published.IsZero() {
 			p.feedPublished = it.published.Format(time.RFC3339)
 		}
@@ -251,6 +253,7 @@ func (w *Worker) ingest(s *Source, items []found, now time.Time) (queued int) {
 		s.SiteNewAtBaseline = w.newLinks
 	}
 	s.Baselined = true
+	s.LastSeen = now
 	s.Items = len(items)
 	if queued > 0 {
 		w.lastNewLink = now
@@ -369,6 +372,7 @@ func (w *Worker) pollSource(ctx context.Context, s *Source) {
 	}
 	if resp.Status == 304 {
 		s.NotModified++
+		s.LastSeen = now // unchanged: still nothing new on it at this time
 		s.ok(w.site.Domain)
 		return
 	}

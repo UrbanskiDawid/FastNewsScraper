@@ -365,14 +365,16 @@ FROM "crawler_requests" GROUP BY x_axis_1 ORDER BY x_axis_1`,
 // (publication → discovery) of new articles, worst site first.
 func latencyPerSiteTable() panel {
 	return decimals(1, table("Discovery latency per site",
-		"Minutes from publication to discovery, new articles only. late % = found more than 30 min after publication. Worst site first. Not HTTP latency.",
+		"Minutes from publication to discovery, new articles only. late % = found more than 30 min after publication. Split of the delay: poll gap = time since the finding source's previous answer (the most our polling added); site lag = the rest (the least the site took to list the article). Site lag ≫ poll gap: find a faster source; poll gap ≈ delay: the budget is the limit. Worst site first. Not HTTP latency.",
 		`SELECT site AS x_axis_1, count(DISTINCT url) AS y_axis_1,
   round(approx_percentile_cont(delay_s, 0.5) / 60.0, 1) AS y_axis_2,
   round(approx_percentile_cont(delay_s, 0.9) / 60.0, 1) AS y_axis_3,
-  round(100.0 * sum(CASE WHEN late THEN 1 ELSE 0 END) / count(*), 0) AS y_axis_4
+  round(100.0 * sum(CASE WHEN late THEN 1 ELSE 0 END) / count(*), 0) AS y_axis_4,
+  round(approx_percentile_cont(poll_gap_s, 0.5) / 60.0, 1) AS y_axis_5,
+  round(approx_percentile_cont(site_lag_s, 0.5) / 60.0, 1) AS y_axis_6
 FROM "crawler_articles" WHERE class = 'new' GROUP BY x_axis_1 ORDER BY y_axis_2 DESC`,
 		[]string{"site"},
-		[]string{"new", "p50 min", "p90 min", "late %"}))
+		[]string{"new", "p50 min", "p90 min", "late %", "poll gap p50 min", "site lag p50 min"}))
 }
 
 // latencyPerSiteChart plots each site's median discovery latency over time.

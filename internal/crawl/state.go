@@ -130,6 +130,7 @@ type pendingState struct {
 	Anchor        string    `json:"anchor,omitempty"`
 	Baseline      bool      `json:"baseline,omitempty"`
 	DiscoveredAt  time.Time `json:"discovered_at"`
+	PrevSeen      time.Time `json:"prev_seen,omitzero"`
 	Challenged    int       `json:"challenged,omitempty"`
 }
 
@@ -332,7 +333,7 @@ func (w *Worker) restore(st workerState) {
 func pendingStates(ps []pending) []pendingState {
 	out := make([]pendingState, len(ps))
 	for i, p := range ps {
-		out[i] = pendingState{p.url, p.source, p.sourceKind, p.feedPublished, p.anchor, p.baseline, p.discoveredAt, p.challenged}
+		out[i] = pendingState{p.url, p.source, p.sourceKind, p.feedPublished, p.anchor, p.baseline, p.discoveredAt, p.prevSeen, p.challenged}
 	}
 	return out
 }
@@ -341,7 +342,7 @@ func pendings(ps []pendingState) []pending {
 	out := make([]pending, len(ps))
 	for i, p := range ps {
 		out[i] = pending{url: p.URL, source: p.Source, sourceKind: p.SourceKind, feedPublished: p.FeedPublished,
-			anchor: p.Anchor, baseline: p.Baseline, discoveredAt: p.DiscoveredAt, challenged: p.Challenged}
+			anchor: p.Anchor, baseline: p.Baseline, discoveredAt: p.DiscoveredAt, prevSeen: p.PrevSeen, challenged: p.Challenged}
 	}
 	return out
 }

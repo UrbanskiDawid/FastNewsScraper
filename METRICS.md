@@ -57,6 +57,9 @@ fetched too, with requests nothing new needs, and reported with
 | `class` | string | `new`, `resurfaced`, `unknown` or `future` (below) |
 | `published_at` | time | resolved publish time; **always set**: the fetch time when nothing usable was found (`published_source: fetched`) |
 | `delay_s` | float | `discovered_at − published_at` in seconds, **`new` only** |
+| `source_prev_seen` | time | the finding source's previous good answer (links, or 304 unchanged), which did not list the link yet: the link appeared after it. Absent for the first answer after the source's baseline (and for links found just after a deploy that predates this field) |
+| `poll_gap_s` | float | `discovered_at − source_prev_seen`: **the most our polling can have added** to the delay (about half of it on average). `new` only, when `source_prev_seen` is set (see *Discovery delay*) |
+| `site_lag_s` | float | `delay_s − poll_gap_s`, at least 0: **the least the site took** to list the article on that source after publishing it. Same conditions |
 | `has_published`, `has_canonical`, `has_og` | bool | metadata coverage (`has_published` = a real publish time, not the fallback) |
 | `text` | string | main article text, paragraphs separated by a blank line (see *Main text* below); absent when the page shows none |
 | `has_text`, `text_len` | bool, int | main text found; its length in characters |
@@ -264,6 +267,26 @@ close to the interval between polls of its `best_source` (60 ÷ rpm ÷ its
 delay. That is the case to make when asking for more budget. Delay per source
 kind: *New articles by source kind*.
 
+**Our part and the site's part.** Every `new` article carries the split
+(`poll_gap_s`, `site_lag_s`, added 2026-12-11). Poll N of a source lists a
+link that its previous good answer (N−1, `source_prev_seen`) did not, so the
+link appeared between the two:
+
+    delay_s = poll_gap_s + site_lag_s
+    poll_gap_s = discovered_at − source_prev_seen   ← at most this is ours
+    site_lag_s = the rest (≥ 0)                      ← at least this is the site's
+
+The previous answer is the previous *good* one: a failed poll shows nothing,
+so it does not narrow the window; a 304 does (the source was unchanged then).
+When the article was published inside the gap, `site_lag_s` is 0 and the
+whole delay is attributed to polling, an upper bound.
+
+How to read it, per site (*Discovery latency per site*, p50 of each):
+- **site lag ≫ poll gap**: the source lists articles late. More budget will
+  not help; a faster source will (see LATENCY_FINDINGS.md).
+- **poll gap ≈ delay**: the site is budget-bound; more budget, or more of it
+  on the best source, lowers the delay.
+
 ### Budget
 - **Utilisation** = `budget_util_pct` (above). In steady state it should stay
   close to 100 %: the budget is a limit, not something to save, and every unused
@@ -361,7 +384,7 @@ HTTP round-trip time is called *response time* (`ms`) so the two are not confuse
 **Crawler · Workers** (newest run only, refresh 30 s): start here
 - Tiles: healthy workers · workers running · new articles discovered · startup
   articles (not new) · requests sent · latency p50 (min) · latency p90 (min).
-- *Discovery latency per site*: new articles, latency p50 / p90 (min), late %;
+- *Discovery latency per site*: new articles, latency p50 / p90 (min), late %, poll gap p50 and site lag p50 (min, see *Discovery delay*);
   worst site first · *Discovery latency p50 per site (min)*: one line per site.
 - *Workers*: one row per site: health (OK / STARTING / UNHEALTHY / STOPPED) and reason, phase,
   rpm limit, requests sent, budget % (last 2 min), new articles, latency p50 / p90 (min),
