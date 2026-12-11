@@ -55,3 +55,23 @@ func TestRetriesUntilServerUp(t *testing.T) {
 		t.Fatalf("auth = %q:%q", user, pass)
 	}
 }
+
+func TestStampedAddsTimestamp(t *testing.T) {
+	at := time.Date(2026, 12, 11, 1, 2, 3, 4000, time.UTC)
+	b, err := json.Marshal(stamped{at: at.UnixMicro(), rec: struct {
+		Site string `json:"site"`
+	}{"bbc.com"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("%s: %v", b, err)
+	}
+	if m["site"] != "bbc.com" || int64(m["_timestamp"].(float64)) != at.UnixMicro() {
+		t.Fatalf("got %s", b)
+	}
+	if b, _ := json.Marshal(stamped{at: 1, rec: struct{}{}}); string(b) != `{"_timestamp":1}` {
+		t.Fatalf("empty object: %s", b)
+	}
+}

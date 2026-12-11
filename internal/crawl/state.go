@@ -28,6 +28,11 @@ const stateVersion = 1
 // saveEvery is how often a worker writes its state.
 const saveEvery = 30 * time.Second
 
+// restoredHomeFor: a homepage poll this recent, in state saved this
+// recently, lets a restored worker start as "starting" rather than
+// "unhealthy" (see restore).
+const restoredHomeFor = 10 * time.Minute
+
 type workerState struct {
 	Version int       `json:"version"`
 	Saved   time.Time `json:"saved"`
@@ -56,6 +61,11 @@ type workerState struct {
 	Disc    *discState     `json:"disc,omitempty"`
 	Queue   []pendingState `json:"queue"`
 	Backlog []pendingState `json:"backlog"`
+
+	// Dedupe (dedupe.go); absent in files from before it existed.
+	Articles   map[string]articleRef `json:"articles,omitempty"`
+	NoiseQuery map[string]int        `json:"noise_query,omitempty"`
+	Duplicates int                   `json:"duplicates,omitempty"`
 }
 
 type sourceState struct {
@@ -97,6 +107,7 @@ type discState struct {
 	Queue    []candidateState `json:"queue"`
 	Tried    map[string]bool  `json:"tried"`
 	Indexes  []string         `json:"indexes"`
+	Useful   map[string]bool  `json:"useful,omitempty"`
 	Robots   string           `json:"robots"`
 	Probes   int              `json:"probes"`
 	Total    int              `json:"total"`
@@ -108,6 +119,7 @@ type discState struct {
 type candidateState struct {
 	URL, Kind, Origin string
 	Prio              int
+	Parent            string `json:",omitempty"`
 }
 
 type pendingState struct {
@@ -209,15 +221,16 @@ func (w *Worker) snapshot(now time.Time) workerState {
 	}
 	st.Learner.Titles = w.learn.titles
 	if d := w.disc; d != nil {
-		ds := &discState{Tried: d.tried, Indexes: d.indexes, Robots: d.robots,
+		ds := &discState{Tried: d.tried, Indexes: d.indexes, Useful: d.useful, Robots: d.robots,
 			Probes: d.probes, Total: d.total, Round: d.round, Started: d.started, FromHome: d.fromHome}
 		for _, c := range d.queue {
-			ds.Queue = append(ds.Queue, candidateState{c.url, c.kind, c.origin, c.prio})
+			ds.Queue = append(ds.Queue, candidateState{c.url, c.kind, c.origin, c.prio, c.parent})
 		}
 		st.Disc = ds
 	}
 	st.Queue = pendingStates(w.queue)
 	st.Backlog = pendingStates(w.backlog)
+	st.Articles, st.NoiseQuery, st.Duplicates = w.articles, w.noiseQuery, w.duplicates
 	return st
 }
 
@@ -284,17 +297,35 @@ func (w *Worker) restore(st workerState) {
 	w.learn.titles = st.Learner.Titles
 	if w.disc != nil && st.Disc != nil {
 		d := st.Disc
-		w.disc = &discovery{tried: d.Tried, indexes: d.Indexes, robots: d.Robots,
+		w.disc = &discovery{tried: d.Tried, indexes: d.Indexes, useful: d.Useful, robots: d.Robots,
 			probes: d.Probes, total: d.Total, round: d.Round, started: d.Started, fromHome: d.FromHome}
 		if w.disc.tried == nil {
 			w.disc.tried = map[string]bool{}
 		}
+		if w.disc.useful == nil {
+			w.disc.useful = map[string]bool{}
+		}
 		for _, c := range d.Queue {
-			w.disc.queue = append(w.disc.queue, candidate{c.URL, c.Kind, c.Origin, c.Prio})
+			w.disc.queue = append(w.disc.queue, candidate{c.URL, c.Kind, c.Origin, c.Prio, c.Parent})
 		}
 	}
 	w.queue = pendings(st.Queue)
 	w.backlog = pendings(st.Backlog)
+	if st.Articles != nil {
+		w.articles = st.Articles
+	}
+	if st.NoiseQuery != nil {
+		w.noiseQuery = st.NoiseQuery
+	}
+	w.duplicates = st.Duplicates
+	// A homepage that answered just before the restart is not a problem:
+	// report "starting" until the next poll decides, not "unhealthy: no
+	// homepage poll yet", which needs no fault and never logged a warning
+	// (several minutes at low rpm: the first polls go to the other sources).
+	if st.HomeOK && st.Saved.Sub(st.LastPoll) < restoredHomeFor && time.Since(st.Saved) < restoredHomeFor {
+		w.homeProblem = ""
+		w.healthState, w.healthReason = HealthStarting, "restored, waiting for the first homepage poll"
+	}
 	w.restored = true
 }
 

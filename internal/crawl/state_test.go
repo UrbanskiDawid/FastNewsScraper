@@ -100,3 +100,24 @@ func TestStateDropsSectionSources(t *testing.T) {
 		t.Fatalf("sighting or feed's known set lost: %+v", sg)
 	}
 }
+
+// A worker restored right after a good homepage poll reports "starting",
+// not "unhealthy: no homepage poll yet".
+func TestRestoredWorkerIsNotUnhealthy(t *testing.T) {
+	captureLog(t)
+	dir := t.TempDir()
+	cfg := Config{NoDiscovery: true, RunStart: time.Now(), StateDir: dir, Emit: func(Record) {},
+		Transport: &seqHome{pages: []string{`<a href="/news/2026/12/10/story-a1">x</a>`}}}
+	site := sites.Site{Domain: "example.com", RPM: 60}
+	w1 := New(site, cfg)
+	w1.pollHome(context.Background())
+	w1.saveState(time.Now())
+	w2 := New(site, cfg)
+	if w2.healthState != HealthStarting || w2.homeProblem != "" {
+		t.Fatalf("restored health = %s (%s), problem %q", w2.healthState, w2.healthReason, w2.homeProblem)
+	}
+	fresh := New(sites.Site{Domain: "other.com", RPM: 60}, cfg)
+	if fresh.healthState != HealthUnhealthy {
+		t.Fatalf("a fresh worker has no homepage poll yet: %s", fresh.healthState)
+	}
+}

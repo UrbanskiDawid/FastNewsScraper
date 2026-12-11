@@ -2,6 +2,7 @@ package crawl
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"slices"
@@ -35,10 +36,30 @@ const (
 	rediscoverEvery = 30 * time.Minute
 	setupProbes     = 40 // probes in the first round
 	roundProbes     = 8  // probes in each later round
-	maxXMLSources   = 8  // feeds and sitemaps kept
+	maxXMLSources   = 8  // feeds and sitemaps kept (retired ones not counted)
+	maxFeeds        = 5  // of those, feeds: a site's feed directory must not fill every slot before its news sitemap is probed (youm7)
 	maxChildren     = 3  // sitemaps taken from one index
+	maxIndexReads   = 3  // sitemap indexes re-read in a later round
 	freshFor        = 48 * time.Hour
 )
+
+// Candidate priorities (lower goes first).
+const (
+	prioHead    = 0 // <link rel=alternate> on the homepage: the publisher's own declaration
+	prioNews    = 1 // robots.txt, and sitemaps named "news": where news sites list new articles first
+	prioLink    = 2 // feed links on the homepage or a feed directory
+	prioSitemap = 3 // other sitemaps
+	prioGuess   = 4 // common paths
+)
+
+// sitemapPrio puts news sitemaps first: bbc's robots.txt lists 30 sitemaps
+// in alphabetical order, its news one past the first round's probe cap.
+func sitemapPrio(u string) int {
+	if strings.Contains(strings.ToLower(u), "news") {
+		return prioNews
+	}
+	return prioSitemap
+}
 
 // guessPaths are common feed and sitemap paths, tried when nothing better
 // is known.
@@ -46,13 +67,15 @@ var guessPaths = []string{"/rss", "/feed", "/rss.xml", "/feed.xml", "/sitemap.xm
 
 type candidate struct {
 	url, kind, origin string
-	prio              int // lower goes first
+	prio              int    // lower goes first
+	parent            string // the sitemap index that listed it, if any
 }
 
 type discovery struct {
 	queue    []candidate
 	tried    map[string]bool // URL keys probed this round or kept as sources
-	indexes  []string        // sitemap indexes: re-read each round for new children
+	indexes  []string        // sitemap indexes: re-read in later rounds for new children
+	useful   map[string]bool // indexes that gave a kept source
 	robots   string
 	probes   int // probes this round
 	total    int // probes since the start
@@ -62,7 +85,42 @@ type discovery struct {
 }
 
 func newDiscovery() *discovery {
-	return &discovery{tried: map[string]bool{}, fromHome: true}
+	return &discovery{tried: map[string]bool{}, useful: map[string]bool{}, fromHome: true}
+}
+
+// rereadIndexes picks the sitemap indexes a later round re-reads for new
+// children (a new day's sitemap): those that gave a kept source, then news
+// ones, then the others in turn, one round each, at most maxIndexReads in
+// all. Re-reading every index used the whole round (bbc: 7 indexes, 8
+// probes), so nothing new was ever probed.
+func (d *discovery) rereadIndexes() []string {
+	var out []string
+	taken := map[string]bool{}
+	pick := func(u string) {
+		if len(out) < maxIndexReads && !taken[u] {
+			taken[u] = true
+			out = append(out, u)
+		}
+	}
+	for _, u := range d.indexes {
+		if d.useful[u] {
+			pick(u)
+		}
+	}
+	for _, u := range d.indexes {
+		if sitemapPrio(u) == prioNews {
+			pick(u)
+		}
+	}
+	if n := len(d.indexes); n > 0 {
+		for i := range n {
+			if u := d.indexes[(d.round+i)%n]; !taken[u] {
+				pick(u)
+				break // one of the rest per round
+			}
+		}
+	}
+	return out
 }
 
 func (d *discovery) add(c candidate) {
@@ -84,11 +142,11 @@ func (w *Worker) fromHomepage(resp *fetch.Response) {
 	ct := resp.Header.Get("Content-Type")
 	head, anchors := page.FeedLinks(resp.FinalURL, resp.Body, ct)
 	for _, u := range head {
-		d.add(candidate{url: u, kind: candFeed, origin: "link-alternate", prio: 0})
+		d.add(candidate{url: u, kind: candFeed, origin: "link-alternate", prio: prioHead})
 	}
 	for _, u := range anchors {
 		if w.onSite(u) {
-			d.add(candidate{url: u, kind: candFeed, origin: "homepage-link", prio: 2})
+			d.add(candidate{url: u, kind: candFeed, origin: "homepage-link", prio: prioLink})
 		}
 	}
 	base, err := url.Parse(resp.FinalURL)
@@ -97,15 +155,17 @@ func (w *Worker) fromHomepage(resp *fetch.Response) {
 	}
 	root := base.Scheme + "://" + base.Host
 	d.robots = root + "/robots.txt"
-	d.add(candidate{url: d.robots, kind: candRobots, origin: "robots", prio: 1})
-	for _, u := range d.indexes {
-		d.tried[page.Key(u)] = false
-		d.add(candidate{url: u, kind: candSitemap, origin: "sitemap-index", prio: 3})
-	}
-	if d.round == 0 {
-		for _, p := range guessPaths {
-			d.add(candidate{url: root + p, kind: candGuess, origin: "guess", prio: 4})
+	d.add(candidate{url: d.robots, kind: candRobots, origin: "robots", prio: prioNews})
+	if d.round > 0 {
+		for _, u := range d.rereadIndexes() {
+			d.tried[page.Key(u)] = false
+			d.add(candidate{url: u, kind: candSitemap, origin: "sitemap-index", prio: sitemapPrio(u)})
 		}
+	}
+	// Guess paths every round: they are only probed while untried, so after
+	// round 0 they cost nothing unless an earlier round ran out of probes.
+	for _, p := range guessPaths {
+		d.add(candidate{url: root + p, kind: candGuess, origin: "guess", prio: prioGuess})
 	}
 }
 
@@ -156,7 +216,7 @@ func (d *discovery) next() candidate {
 func (w *Worker) countSources(kinds ...string) int {
 	n := 0
 	for _, s := range w.srcs {
-		if slices.Contains(kinds, s.Kind) {
+		if slices.Contains(kinds, s.Kind) && s.State != StateRetired {
 			n++
 		}
 	}
@@ -183,13 +243,13 @@ func (w *Worker) probe(ctx context.Context, c candidate) {
 		if resp != nil {
 			status = resp.Status
 		}
-		slog.Debug("candidate source failed", "site", w.site.Domain, "url", c.url, "status", status, "err", err)
+		slog.Info("candidate source failed", "site", w.site.Domain, "url", c.url, "status", status, "err", err)
 		return
 	}
 	if c.kind == candRobots {
 		maps, delay := page.ParseRobots(resp.Body)
 		for _, m := range maps {
-			d.add(candidate{url: m, kind: candSitemap, origin: "robots", prio: 3})
+			d.add(candidate{url: m, kind: candSitemap, origin: "robots", prio: sitemapPrio(m)})
 		}
 		if delay > 0 && d.round == 0 {
 			slog.Info("robots.txt crawl delay", "site", w.site.Domain, "seconds", delay, "applied", false)
@@ -203,7 +263,7 @@ func (w *Worker) probe(ctx context.Context, c candidate) {
 			d.indexes = append(d.indexes, c.url)
 		}
 		for _, child := range pickChildren(doc.Items, now) {
-			d.add(candidate{url: child, kind: candSitemap, origin: "sitemap-index", prio: 3})
+			d.add(candidate{url: child, kind: candSitemap, origin: "sitemap-index", prio: sitemapPrio(child), parent: c.url})
 		}
 	case page.DocFeed, page.DocSitemap:
 		kind := KindFeed
@@ -218,7 +278,7 @@ func (w *Worker) probe(ctx context.Context, c candidate) {
 			head, anchors := page.FeedLinks(resp.FinalURL, resp.Body, resp.Header.Get("Content-Type"))
 			for _, u := range append(head, anchors...) {
 				if w.onSite(u) && u != c.url {
-					d.add(candidate{url: u, kind: candFeed, origin: "feed-directory", prio: 2})
+					d.add(candidate{url: u, kind: candFeed, origin: "feed-directory", prio: prioLink})
 				}
 			}
 		}
@@ -229,11 +289,32 @@ func (w *Worker) probe(ctx context.Context, c candidate) {
 // one of them recent (or undated): many sites still link feeds that stopped
 // years ago.
 func (w *Worker) tryXML(kind string, c candidate, resp *fetch.Response, now time.Time) {
-	if w.countSources(KindFeed, KindSitemap) >= maxXMLSources {
+	reject := func(why string, items int) {
+		slog.Info("candidate source rejected", "site", w.site.Domain, "kind", kind, "url", resp.FinalURL, "reason", why, "items", items)
+	}
+	if kind == KindFeed && w.countSources(KindFeed) >= maxFeeds {
+		reject(fmt.Sprintf("feed slots full (%d)", maxFeeds), 0)
 		return
+	}
+	var evict *Source
+	if w.countSources(KindFeed, KindSitemap) >= maxXMLSources {
+		// A sitemap takes the slot of the weakest feed past maxFeeds (state
+		// from before maxFeeds existed: youm7 kept 8 section feeds).
+		if weak := w.weakestFeed(); kind == KindSitemap && weak != nil && w.countSources(KindFeed) > maxFeeds {
+			evict = weak
+		} else {
+			if kind == KindSitemap {
+				// Not tried for good: the index or robots.txt offers it
+				// again in a later round, by when a slot may be free.
+				w.disc.tried[page.Key(c.url)] = false
+			}
+			reject(fmt.Sprintf("source slots full (%d)", maxXMLSources), 0)
+			return
+		}
 	}
 	items := w.extract(kind, resp)
 	if len(items) == 0 {
+		reject("no same-site article links", 0)
 		return
 	}
 	fresh, dated := 0, 0
@@ -251,22 +332,28 @@ func (w *Worker) tryXML(kind string, c candidate, resp *fetch.Response, now time
 		}
 	}
 	if dated > 0 && fresh == 0 {
-		slog.Debug("candidate source is stale", "site", w.site.Domain, "url", resp.FinalURL, "items", len(items))
+		reject(fmt.Sprintf("stale: no item from the last %s", freshFor), len(items))
 		return
 	}
 	if dated == 0 && kind == KindSitemap && len(items) > 2000 {
-		return // an undated archive sitemap: nothing tells new from old
+		reject("undated archive: over 2000 items, none dated", len(items)) // nothing tells new from old
+		return
 	}
-	w.addSource(kind, resp, c.origin, items, now)
+	if evict != nil {
+		w.retire(evict, "slot given to sitemap "+resp.FinalURL)
+	}
+	if w.addSource(kind, resp, c.origin, items, now) && c.parent != "" {
+		w.disc.useful[c.parent] = true
+	}
 }
 
 // addSource starts polling a new source; the response that found it is its
 // baseline.
-func (w *Worker) addSource(kind string, resp *fetch.Response, origin string, items []found, now time.Time) {
+func (w *Worker) addSource(kind string, resp *fetch.Response, origin string, items []found, now time.Time) bool {
 	k := page.Key(resp.FinalURL)
 	for _, s := range w.srcs {
 		if page.Key(s.URL) == k {
-			return
+			return false
 		}
 	}
 	w.disc.tried[k] = true
@@ -277,6 +364,7 @@ func (w *Worker) addSource(kind string, resp *fetch.Response, origin string, ite
 	w.srcs = append(w.srcs, s)
 	n := w.ingest(s, items, now)
 	slog.Info("source found", "site", w.site.Domain, "kind", kind, "url", s.URL, "origin", origin, "items", len(items), "new", n)
+	return true
 }
 
 // pickChildren chooses which child sitemaps of an index to try: news ones,

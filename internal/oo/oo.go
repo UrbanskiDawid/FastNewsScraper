@@ -82,6 +82,36 @@ func (s *Shipper) Send(stream string, rec any) {
 	}
 }
 
+// SendAt queues rec with _timestamp set to at, the time the event happened
+// (a request's budget grant, a snapshot's time), instead of the time
+// OpenObserve receives it: per-minute panels must count requests in the
+// minute they were made, not the minute their batch arrived. rec must
+// marshal to a JSON object.
+func (s *Shipper) SendAt(stream string, at time.Time, rec any) {
+	if at.IsZero() {
+		s.Send(stream, rec) // no event time: OpenObserve's arrival time
+		return
+	}
+	s.Send(stream, stamped{at: at.UnixMicro(), rec: rec})
+}
+
+type stamped struct {
+	at  int64
+	rec any
+}
+
+func (s stamped) MarshalJSON() ([]byte, error) {
+	b, err := json.Marshal(s.rec)
+	if err != nil || len(b) < 2 || b[0] != '{' {
+		return b, err
+	}
+	out := fmt.Appendf(nil, `{"_timestamp":%d`, s.at)
+	if len(b) > 2 {
+		out = append(out, ',')
+	}
+	return append(out, b[1:]...), nil
+}
+
 // Close flushes what is queued (best effort, a few seconds at most).
 func (s *Shipper) Close() {
 	s.closed.Do(func() {

@@ -64,6 +64,7 @@ fetched too, with requests nothing new needs, and reported with
 | `kind` | string | `article` or `not_article`: the page judged by the article properties below; absent when the fetch failed |
 | `props` | []string | the article properties the page has (below) |
 | `template` | string | the URL's shape: host and path, digit tokens as `#`, a word slug as `{slug}` (`quote.eastmoney.com/unify/r/#.#`) |
+| `duplicate_of` | string | class `duplicate` only: the URL the article was first fetched under |
 
 ### `crawler_site_stats` — one snapshot per site every 30 s (`stats.jsonl`)
 State that individual requests and articles cannot show.
@@ -89,7 +90,8 @@ State that individual requests and articles cannot show.
 | `health_state` | string | `ok`: last homepage poll answered **200**, that page had **≥ 1 article link**, and **new article links** are being found (at least one since the start, the latest within the `no new articles` window). `starting`: the page loads with article links but nothing new has appeared since the run began, so not proven yet (never counted healthy; becomes `unhealthy` after the window). `unhealthy`: a check failed |
 | `health_reason` | string | `ok`; `homepage ok, waiting for the first new article` (starting); or the failed check: `challenged (status 202 challenge page), backing off 2m0s, 3 in a row` (checked first: any challenge on the homepage **or an article** makes the worker unhealthy until the site answers 200 again), `homepage unreachable`, `homepage status 202`, `no article links on homepage`, `no new articles for N min`, `no homepage poll yet` |
 | `home_url` | string | address being polled (after redirects / fallbacks) |
-| `articles_new`, `articles_resurfaced`, `articles_unknown`, `articles_future`, `articles_startup` | int | running totals by class |
+| `articles_new`, `articles_resurfaced`, `articles_unknown`, `articles_future`, `articles_startup`, `articles_duplicate` | int | running totals by class |
+| `duplicates_total` | int | links recognised as an article already fetched (see *One article, one record*), whether fetched (class `duplicate`) or skipped without a request |
 | `sources_active`, `sources_total` | int | sources the worker polls by score / has found (dropped ones are only re-checked now and then) |
 | `best_source`, `best_source_kind` | string | the source it counts on now: highest `rate_per_h × first_share` among those polled ≥ 3 times; empty while learning |
 | `discover_probes` | int | requests spent probing candidate sources since the start |
@@ -107,7 +109,7 @@ scheduler acts on (see *Sources and the scheduler* below).
 | `time`, `site` | | |
 | `kind`, `url` | string | `home`, `feed` or `sitemap`; its address (after redirects) |
 | `origin` | string | how it was found: `domain`, `link-alternate` (`<head>` of the homepage), `homepage-link`, `feed-directory`, `robots`, `sitemap-index`, `guess` |
-| `state` | string | `active` (scheduled by score) or `dropped` (5 failures in a row; re-checked at 6× the exploration interval, back on the first good answer) |
+| `state` | string | `active` (scheduled by score); `dropped` (5 failures in a row; re-checked at 6× the exploration interval, back on the first good answer); `retired` (no first find in 3 h while the site's other sources found ≥ 10 new articles, or its slot given to a sitemap; re-checked at 6× the exploration interval, back only when it shows an article first; not counted against the 8 feed/sitemap slots) |
 | `best` | bool | it is the site's `best_source` now |
 | `polls`, `polls_last_10m` | int | polls since it was found / in the last 10 min |
 | `budget_share_pct` | float | its polls ÷ all the site's requests in the last 10 min |
@@ -121,7 +123,7 @@ scheduler acts on (see *Sources and the scheduler* below).
 | `rate_per_h` | float | links new to this source per hour, first or not (decayed, 1 h memory) |
 | `lead_s` | float | when first: seconds until the runner-up showed it (moving average) |
 | `lag_s` | float | when not first: seconds after the first source (moving average) |
-| `cost_ms` | float | request time (moving average) |
+| `cost_ms` | float | time on the wire per poll, redirect hops summed, without the wait for the budget (moving average) |
 
 `lead_s` and `lag_s` are gaps between **sightings**, so they include the
 slower source's poll interval: a homepage polled every 5 min trails a feed
@@ -133,7 +135,7 @@ that source at the polls the budget allows.
 `level`, `msg` and one field per log attribute (`site`, `err`, `status`, `url`, …).
 Shown in the "Warnings and errors" panel.
 
-Sources are logged as `source found` (INFO: `kind`, `url`, `origin`, `items`), `source dropped` /
+Sources are logged as `source found` (INFO: `kind`, `url`, `origin`, `items`), `source retired` (INFO, with `reason`), `source dropped` /
 `source back` (INFO, with `reason`), `robots.txt crawl delay` (INFO, the value; not applied) and
 `best source changed` (INFO: `from`, `to`, `kind`, `first_share`, `rate_per_h`, `lead_s`): the
 visible "switched to the faster source" event. `new article` lines carry `source` (kind) and `source_url`.
@@ -177,6 +179,7 @@ Only articles **published while the run is going** count (task rule).
 | `resurfaced` | `published_at < run start` — an old article that appeared on the homepage after our baseline (homepages rotate older stories in and out) | no |
 | `future` | `published_at > discovered_at + 10 min` — impossible; the page's time is wrong (time-zone bug or scheduled post). The 10 min tolerate clock skew | no, excluded from delay |
 | `startup` | on the homepage at the first poll of the run (`baseline: true`), whatever its date | **no**: reported only so each site shows data from the start |
+| `duplicate` | an article already fetched under another URL: a redirect alias, a query variant or an edited slug (see *One article, one record*) | **no** |
 | `unknown` | no real publish time (`published_source: fetched`), only today's date, or only a `modified` time after the run start | can't tell |
 
 ### Publish time (`internal/measure.ResolvePublished`)
@@ -456,3 +459,32 @@ one link in 20, which is fetched as a probe; a single `article` verdict
 unblocks the template. Skipping more than 15% of a site's links logs a warning.
 On the runs of 10 Dec 2026 it skipped 2% of links, all of them eastmoney quote and
 app pages, and no article.
+
+## One article, one record
+
+A site can show one article under several URLs: a redirect alias
+(antaranews `/berita/<id>` → `/video/<id>`), a query the site adds for its own
+tracking (udn `?from=…`, elmundo `?activate-overlay=true`) or a slug edited after
+publication. After each fetch the worker records the article's identities (the
+URL asked for, the redirect target, its same-site canonical). A later fetch that
+lands on one of them is reported with class `duplicate` and never counted; a
+canonical only merges when the titles agree too, so a site that gives every
+page one canonical cannot fold articles together. A link whose key is already an
+identity is skipped without a request, and so is a query variant on a URL
+template where two variants have already proved to be their query-less article.
+The identities are kept in the worker state, so this holds across restarts
+(`internal/crawl/dedupe.go`).
+
+## Discovery rules
+
+- Candidates go in priority order: `<link rel=alternate>` feeds; robots.txt and
+  sitemaps whose URL says `news`; feed links; other sitemaps; common paths.
+- A link counts as a feed link when a path segment names a feed (`/rss`,
+  `/feeds/`, `SectionRss`, `top-stories-rss.xml`) or the query does
+  (`?format=rss`); a word inside a hyphenated article slug does not.
+- At most 8 feeds and sitemaps are kept, at most 5 of them feeds. A sitemap
+  rejected because every slot is taken is offered again in a later round.
+- Each later round re-reads at most 3 sitemap indexes: those that gave a kept
+  source, then news ones, then the rest in turn.
+- Every rejected candidate is logged at INFO: `candidate source failed`
+  (status, error) or `candidate source rejected` (`reason`).

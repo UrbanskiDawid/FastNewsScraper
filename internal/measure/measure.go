@@ -21,6 +21,7 @@ const (
 	ClassFuture     = "future"     // published more than FutureSlack after we found it: the page's time is wrong
 	ClassUnknown    = "unknown"    // no usable publish time: published_at is the fetch time (or only a day / a modified time is known)
 	ClassStartup    = "startup"    // already on the homepage at the first poll: reported, never counted
+	ClassDuplicate  = "duplicate"  // an article already fetched under another URL (redirect alias, query variant, edited slug): never counted
 )
 
 // dayLength is how long a bare date may span: the day plus up to 14 h of

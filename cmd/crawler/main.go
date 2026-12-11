@@ -97,10 +97,10 @@ func main() {
 	defer closeSources()
 	emit, logReq, stats, srcStats := writeArt, writeReq, writeStats, writeSources
 	if ship != nil {
-		srcStats = func(s crawl.SourceStats) { writeSources(s); ship.Send("crawler_source_stats", s) }
+		srcStats = func(s crawl.SourceStats) { writeSources(s); ship.SendAt("crawler_source_stats", s.Time, s) }
 		emit = func(r crawl.Record) { writeArt(r); ship.Send("crawler_articles", r) }
-		logReq = func(l fetch.RequestLog) { writeReq(l); ship.Send("crawler_requests", l) }
-		stats = func(s crawl.SiteStats) { writeStats(s); ship.Send("crawler_site_stats", s) }
+		logReq = func(l fetch.RequestLog) { writeReq(l); ship.SendAt("crawler_requests", l.Time, l) }
+		stats = func(s crawl.SiteStats) { writeStats(s); ship.SendAt("crawler_site_stats", s.Time, s) }
 	}
 
 	h := fetch.NewHTTP()

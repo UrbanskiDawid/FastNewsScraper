@@ -119,3 +119,29 @@ func TestConditionalGet(t *testing.T) {
 		t.Fatalf("second: %v %v, want 304", r2, err)
 	}
 }
+
+func TestWireTimeExcludesBudgetWait(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/old" {
+			http.Redirect(w, r, "/new", http.StatusMovedPermanently)
+			return
+		}
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	b := NewBudget("x", 120, time.Time{}) // steady: 500ms apart, so the hop waits
+	ctx := WithBudget(context.Background(), b)
+	h := NewHTTP()
+	start := time.Now()
+	resp, err := h.Get(ctx, srv.URL+"/old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+	if elapsed < 400*time.Millisecond {
+		t.Fatalf("the redirect hop should have waited on the budget: %v", elapsed)
+	}
+	if resp.WireMS >= 400 {
+		t.Fatalf("WireMS = %d includes the budget wait (elapsed %v)", resp.WireMS, elapsed)
+	}
+}

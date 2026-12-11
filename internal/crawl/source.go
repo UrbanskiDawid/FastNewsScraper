@@ -23,6 +23,7 @@ const (
 const (
 	StateActive  = "active"  // scheduled by score
 	StateDropped = "dropped" // failing: only re-checked now and then
+	StateRetired = "retired" // never shows an article first: only re-checked now and then (retire.go)
 )
 
 // Learning constants.
@@ -55,6 +56,7 @@ type Source struct {
 	LastPoll                                time.Time
 	Baselined                               bool      // its first good response is the baseline: those URLs never count
 	BaselinedAt                             time.Time // when that was (coverage counts only articles found after it)
+	SiteNewAtBaseline                       int       // the site's new links (Worker.newLinks) at that time (retire.go)
 
 	val      fetch.Validators
 	known    map[string]bool // URL keys this source has ever shown
@@ -115,6 +117,16 @@ func (s *Source) begin(now time.Time) {
 }
 
 func (s *Source) cost(ms float64) { s.CostMS = ewma(s.CostMS, s.OK+s.Errs, ms) }
+
+// costMS is a poll's cost: its time on the wire, without the wait for the
+// budget (which is 60/rpm seconds whatever the source). A failed poll has
+// no wire time: then the whole elapsed time.
+func costMS(resp *fetch.Response, elapsed time.Duration) float64 {
+	if resp != nil {
+		return float64(resp.WireMS)
+	}
+	return float64(elapsed.Milliseconds())
+}
 
 // fail counts a failed poll; enough in a row drop the source. The homepage
 // is never dropped: health reporting covers it.
@@ -221,6 +233,10 @@ func (w *Worker) ingest(s *Source, items []found, now time.Time) (queued int) {
 		newHere++
 		s.NewTotal++
 		s.firstsD++
+		if s.State == StateRetired {
+			s.State = StateActive
+			slog.Info("source back", "site", w.site.Domain, "kind", s.Kind, "url", s.URL, "reason", "showed an article first")
+		}
 		sg.counted = true
 		w.queue = append(w.queue, p)
 		w.newLinks++
@@ -232,6 +248,7 @@ func (w *Worker) ingest(s *Source, items []found, now time.Time) (queued int) {
 	}
 	if !s.Baselined {
 		s.BaselinedAt = now
+		s.SiteNewAtBaseline = w.newLinks
 	}
 	s.Baselined = true
 	s.Items = len(items)
@@ -278,7 +295,7 @@ func (w *Worker) pick(now time.Time) *Source {
 	for _, s := range w.srcs {
 		every := explore
 		switch {
-		case s.State == StateDropped:
+		case s.State == StateDropped || s.State == StateRetired:
 			every = 6 * explore
 		case s.Polls < 3:
 			every = warm
@@ -335,7 +352,7 @@ func (w *Worker) pollSource(ctx context.Context, s *Source) {
 		return
 	}
 	now := time.Now()
-	s.cost(float64(now.Sub(start).Milliseconds()))
+	s.cost(costMS(resp, now.Sub(start)))
 	defer func() { w.checkStale(now); w.updateHealth(now) }()
 	if why, challenged := w.observe(resp, err, false, now); challenged {
 		s.fail(w.site.Domain, "challenged: "+why)

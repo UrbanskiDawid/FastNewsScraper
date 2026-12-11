@@ -58,6 +58,9 @@ type Record struct {
 	Kind     page.Kind `json:"kind,omitempty"`
 	Props    []string  `json:"props,omitempty"`
 	Template string    `json:"template,omitempty"`
+	// DuplicateOf is set for class duplicate: the URL the article was first
+	// fetched under (see dedupe.go).
+	DuplicateOf string `json:"duplicate_of,omitempty"`
 }
 
 // SiteStats is a periodic snapshot of one site's worker (stream
@@ -90,8 +93,10 @@ type SiteStats struct {
 	ArticlesResurf    int       `json:"articles_resurfaced"`
 	ArticlesUnknown   int       `json:"articles_unknown"`
 	ArticlesFuture    int       `json:"articles_future"`
-	ArticlesStartup   int       `json:"articles_startup"` // class startup: on the homepage when the run began
-	SourcesActive     int       `json:"sources_active"`   // sources polled by score (dropped ones excluded)
+	ArticlesStartup   int       `json:"articles_startup"`   // class startup: on the homepage when the run began
+	ArticlesDuplicate int       `json:"articles_duplicate"` // class duplicate: fetched, then found to be an article already fetched
+	DuplicatesTotal   int       `json:"duplicates_total"`   // links recognised as an article already fetched, fetched or not
+	SourcesActive     int       `json:"sources_active"`     // sources polled by score (dropped ones excluded)
 	SourcesTotal      int       `json:"sources_total"`
 	BestSource        string    `json:"best_source"`      // the source that shows articles first most often (empty until known)
 	BestSourceKind    string    `json:"best_source_kind"` // its kind
@@ -153,21 +158,26 @@ type Worker struct {
 	homeOK bool   // home has answered at least once
 	tries  int    // homepage candidates tried while none answers
 
-	seen     map[string]*sighting // by page.Key: the first sighting of every article URL
-	srcs     []*Source            // every source; srcs[0] is the homepage
-	homeSrc  *Source
-	disc     *discovery // nil: discovery off
-	turn     int        // requests made, for the discovery share
-	recent   []time.Time
-	bestURL  string // the best source last reported
-	learn    *Learner
-	queue    []pending // new article fetches; newest discovery last, taken first
-	backlog  []pending // baseline article fetches: only with requests nothing new needs
-	polls    int
-	lastHome bool
-	idle     int // requests since the last backlog fetch while nothing new waits
-	lastSave time.Time
-	restored bool // state came from an earlier process of this run
+	seen     map[string]*sighting  // by page.Key: the first sighting of every article URL
+	articles map[string]articleRef // by page.Key: identities of fetched articles (dedupe.go)
+	// noiseQuery counts, per URL template, query variants found to be an
+	// article already fetched without the query (dedupe.go).
+	noiseQuery map[string]int
+	duplicates int
+	srcs       []*Source // every source; srcs[0] is the homepage
+	homeSrc    *Source
+	disc       *discovery // nil: discovery off
+	turn       int        // requests made, for the discovery share
+	recent     []time.Time
+	bestURL    string // the best source last reported
+	learn      *Learner
+	queue      []pending // new article fetches; newest discovery last, taken first
+	backlog    []pending // baseline article fetches: only with requests nothing new needs
+	polls      int
+	lastHome   bool
+	idle       int // requests since the last backlog fetch while nothing new waits
+	lastSave   time.Time
+	restored   bool // state came from an earlier process of this run
 
 	// counters for SiteStats
 	newLinks     int
@@ -245,14 +255,16 @@ func crawlDelay(s sites.Site) time.Duration {
 
 func newWorker(s sites.Site, cfg Config) *Worker {
 	return &Worker{
-		cfg:     cfg,
-		site:    s,
-		update:  make(chan sites.Site, 1),
-		budget:  fetch.NewBudget(s.Domain, s.RPM, cfg.SetupUntil),
-		home:    "https://" + s.Domain + "/",
-		seen:    map[string]*sighting{},
-		learn:   NewLearner(),
-		classes: map[string]int{},
+		cfg:        cfg,
+		site:       s,
+		update:     make(chan sites.Site, 1),
+		budget:     fetch.NewBudget(s.Domain, s.RPM, cfg.SetupUntil),
+		home:       "https://" + s.Domain + "/",
+		seen:       map[string]*sighting{},
+		articles:   map[string]articleRef{},
+		noiseQuery: map[string]int{},
+		learn:      NewLearner(),
+		classes:    map[string]int{},
 
 		homeProblem:  "no homepage poll yet",
 		healthState:  HealthUnhealthy,
@@ -385,7 +397,7 @@ func (w *Worker) pollHome(ctx context.Context) {
 		return
 	}
 	now := time.Now()
-	w.homeSrc.cost(float64(now.Sub(start).Milliseconds()))
+	w.homeSrc.cost(costMS(resp, now.Sub(start)))
 	if !w.lastPoll.IsZero() {
 		gap := now.Sub(w.lastPoll).Seconds()
 		if w.pollInterval == 0 {
@@ -474,6 +486,7 @@ func (w *Worker) checkStale(now time.Time) {
 	}
 	w.lastStaleErr = now
 	slog.Error("no new articles", "site", w.site.Domain, "url", w.home,
+		"reason", fmt.Sprintf("no new article link for %d min (limit %d min from p10 %d/h)", int(now.Sub(w.lastNewLink).Minutes()), int(limit.Minutes()), w.site.P10),
 		"since", w.lastNewLink.UTC().Format(time.RFC3339), "minutes", int(now.Sub(w.lastNewLink).Minutes()),
 		"p10_per_hour", w.site.P10, "seen_urls", len(w.seen))
 }
@@ -486,6 +499,10 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 	}
 	if w.learn.Skip(p.url, p.anchor) {
 		w.skip(p.url) // queued before its template was learned
+		return
+	}
+	if of, ok := w.knownArticle(p.url); ok {
+		w.markDuplicate(p.url, of) // an article already fetched: no request
 		return
 	}
 	resp, err := w.cfg.Transport.Get(fetch.WithKind(ctx, "article"), p.url)
@@ -516,8 +533,17 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 	if p.feedPublished != "" {
 		r.Dates = append(r.Dates, page.Date{Source: measure.SrcFeed, Key: p.sourceKind, Value: p.feedPublished})
 	}
+	var dup articleRef
+	isDup := false
+	if err == nil && resp.Status == 200 {
+		dup, isDup = w.duplicateOf(p.url, &r, resp.FinalURL)
+	}
 	w.resolvePublished(&r)
 	w.derive(&r)
+	if isDup {
+		w.markDuplicate(p.url, dup)
+		r.Class, r.DelayS, r.Late, r.DuplicateOf = measure.ClassDuplicate, nil, false, dup.URL
+	}
 	w.classes[r.Class]++
 	w.cfg.Emit(r)
 }
@@ -678,6 +704,7 @@ func (w *Worker) maybeStats() {
 	}
 	now := time.Now()
 	w.lastStats = now
+	w.retireIdle(now)
 	s := SiteStats{
 		Time:              now,
 		Site:              w.site.Domain,
@@ -705,6 +732,8 @@ func (w *Worker) maybeStats() {
 		ArticlesUnknown:   w.classes[measure.ClassUnknown],
 		ArticlesFuture:    w.classes[measure.ClassFuture],
 		ArticlesStartup:   w.classes[measure.ClassStartup],
+		ArticlesDuplicate: w.classes[measure.ClassDuplicate],
+		DuplicatesTotal:   w.duplicates,
 		SourcesTotal:      len(w.srcs),
 	}
 	for _, src := range w.srcs {

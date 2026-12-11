@@ -178,12 +178,14 @@ FROM "crawler_site_stats" WHERE `+site+` GROUP BY x_axis_1 ORDER BY x_axis_1`,
 
 	b.add(l.next(gridCols, 16), table("Sources (now)",
 		"Every source the worker found and how it compares. first share = smoothed share of the links new to it that it showed before any other source (0.5 = no data yet). lead = seconds ahead of the runner-up when first; lag = seconds behind the first source when not. budget % = its polls ÷ all the site's requests, last 10 min: the scheduler moves this towards the source that shows articles first. best = the one it counts on now.",
-		`WITH lt AS (SELECT url, max(_timestamp) AS ts FROM "crawler_source_stats" WHERE `+site+` GROUP BY url)
+		`WITH lt AS (SELECT url, max(_timestamp) AS ts FROM "crawler_source_stats" WHERE `+site+` GROUP BY url),
+  snap AS (SELECT max(_timestamp) AS ts FROM "crawler_source_stats" WHERE `+site+`)
 SELECT CASE WHEN s.best THEN 'BEST' ELSE '' END AS x_axis_1, s.kind AS x_axis_2, s.url AS x_axis_3, s.state AS x_axis_4, s.origin AS x_axis_5,
   round(s.first_share, 2) AS y_axis_1, round(s.lead_s) AS y_axis_2, round(s.lag_s) AS y_axis_3,
   s.new_total AS y_axis_4, s.seconds AS y_axis_5, round(s.rate_per_h, 1) AS y_axis_6,
   round(s.budget_share_pct) AS y_axis_7, s.polls AS y_axis_8, round(s.not_modified_pct) AS y_axis_9, s.errors_in_row AS y_axis_10
-FROM "crawler_source_stats" s JOIN lt ON s.url = lt.url AND s._timestamp = lt.ts WHERE s.`+site+`
+FROM "crawler_source_stats" s JOIN lt ON s.url = lt.url AND s._timestamp = lt.ts CROSS JOIN snap
+WHERE s.`+site+` AND s._timestamp >= snap.ts - 45000000
 ORDER BY x_axis_1 DESC, y_axis_7 DESC`,
 		[]string{"best", "kind", "url", "state", "found via"},
 		[]string{"first share", "lead s", "lag s", "first finds", "later finds", "new/h", "budget %", "polls", "304 %", "errors in row"}))
@@ -192,7 +194,7 @@ ORDER BY x_axis_1 DESC, y_axis_7 DESC`,
 	b.add(l.next(gridCols/2, 12), timeseries("bar", "New articles by source kind",
 		"Which kind of source found each new article first (source_kind), 10-minute buckets.",
 		`SELECT histogram(_timestamp, '10 minute') AS x_axis_1, source_kind AS breakdown_1, count(DISTINCT url) AS y_axis_1
-FROM "crawler_articles" WHERE `+site+` AND class <> 'startup' GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,
+FROM "crawler_articles" WHERE `+site+` AND class = 'new' GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,
 		"source kind", "articles"))
 	b.add(l.next(gridCols/2, 12), timeseries("line", "Budget share by source (%)",
 		"Each source's share of the site's requests over the last 10 min. A rising line = the scheduler moving polls to that source.",
@@ -261,7 +263,7 @@ FROM "crawler_articles" WHERE `+site+` AND class = 'new' ORDER BY _timestamp DES
 
 	b.add(l.next(gridCols, 12), table("Warnings, errors and health changes",
 		"Newest first, from the crawler log. worker starting / healthy / unhealthy mark health changes.",
-		`SELECT _timestamp AS x_axis_1, level AS x_axis_2, msg AS x_axis_3, coalesce(reason, err) AS x_axis_4, cast(status AS VARCHAR) AS x_axis_5
+		`SELECT _timestamp AS x_axis_1, level AS x_axis_2, msg AS x_axis_3, coalesce(reason, err, why) AS x_axis_4, cast(status AS VARCHAR) AS x_axis_5
 FROM "crawler_logs" WHERE `+site+` AND (level IN ('WARN', 'ERROR') OR msg IN ('worker healthy', 'worker starting')) ORDER BY _timestamp DESC LIMIT 100`,
 		[]string{"time", "level", "message", "reason / error", "status"}, nil))
 	return b

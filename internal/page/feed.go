@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"io"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -249,16 +250,45 @@ func FeedLinks(base string, body []byte, contentType string) (head, anchors []st
 			if err != nil {
 				continue
 			}
-			p := strings.ToLower(pu.Path + "?" + pu.RawQuery)
-			if strings.Contains(p, "feedback") {
-				continue
-			}
-			if strings.Contains(p, "rss") || strings.Contains(p, "atom") || strings.Contains(p, "/feed") {
+			if feedPath(pu) {
 				seen[u] = true
 				anchors = append(anchors, u)
 			}
 		}
 	}
+}
+
+// feedPath reports whether a link's URL names a feed (or a page listing
+// feeds): a path segment such as rss, feeds, rss.xml, SectionRss or
+// top-stories-rss.xml, or a query such as ?format=rss. A word inside an
+// article slug does not count (newindianexpress:
+// /india/2026/Nov/29/rss-chief-bhagwat-…): a segment of hyphenated words
+// only counts with a feed file extension.
+func feedPath(u *url.URL) bool {
+	for _, seg := range strings.Split(strings.ToLower(u.Path), "/") {
+		if !strings.Contains(seg, "rss") && !strings.Contains(seg, "atom") && !strings.Contains(seg, "feed") {
+			continue
+		}
+		if strings.Contains(seg, "feedback") {
+			continue
+		}
+		ext := path.Ext(seg)
+		if ext == ".xml" || ext == ".rss" || ext == ".atom" || !strings.Contains(seg, "-") {
+			return true
+		}
+	}
+	for k, vs := range u.Query() {
+		if strings.Contains(strings.ToLower(k), "rss") {
+			return true
+		}
+		for _, v := range vs {
+			switch strings.ToLower(v) {
+			case "rss", "rss2", "atom", "feed":
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ParseRobots reads the Sitemap lines of a robots.txt and the Crawl-delay

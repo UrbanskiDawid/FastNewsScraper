@@ -19,6 +19,9 @@ type Response struct {
 	Header    http.Header `json:"header"`
 	FetchedAt time.Time   `json:"fetched_at"`
 	Body      []byte      `json:"-"`
+	// WireMS is the time on the wire, every hop summed: from each budget
+	// grant to its body read, without the waits for the budget.
+	WireMS int64 `json:"wire_ms"`
 }
 
 // Transport fetches one URL. HTTP is the network implementation; tests
@@ -80,12 +83,14 @@ func (h *HTTP) Get(ctx context.Context, rawURL string) (*Response, error) {
 		return nil, ErrNoBudget
 	}
 	cur := rawURL
+	var wire time.Duration
 	for hop := 0; ; hop++ {
 		start, err := b.Wait(ctx) // log the grant time: spacing is measured from it
 		if err != nil {
 			return nil, err
 		}
 		resp, body, err := h.roundTrip(ctx, cur)
+		wire += time.Since(start)
 		h.log(ctx, b, hop, cur, resp, len(body), start, err)
 		if err != nil {
 			return nil, err
@@ -108,6 +113,7 @@ func (h *HTTP) Get(ctx context.Context, rawURL string) (*Response, error) {
 			Header:    resp.Header,
 			FetchedAt: time.Now(),
 			Body:      body,
+			WireMS:    wire.Milliseconds(),
 		}, nil
 	}
 }

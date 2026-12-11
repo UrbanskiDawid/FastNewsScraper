@@ -3,6 +3,7 @@ package page
 import (
 	"bytes"
 	"compress/gzip"
+	"net/url"
 	"testing"
 	"time"
 
@@ -101,6 +102,31 @@ func TestFeedLinks(t *testing.T) {
 	head, anchors := FeedLinks("https://www.example.com/", body, "text/html")
 	if len(head) != 1 || head[0] != "https://feeds.example.net/news.xml" || len(anchors) != 1 || anchors[0] != "https://www.example.com/rss" {
 		t.Fatalf("feeds: head %v anchors %v", head, anchors)
+	}
+}
+
+func TestFeedPath(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://e.com/rss":                                        true,
+		"https://e.com/rss/video.xml":                              true,
+		"https://e.com/feeds/":                                     true,
+		"https://e.com/feed":                                       true,
+		"https://e.com/news/world/rss.xml":                         true,
+		"https://e.com/top-stories-rss.xml":                        true,
+		"https://e.com/rss/category/microsite/519056/":             true,
+		"https://www.youm7.com/SectionRss?SectionID=298":           true,
+		"https://e.com/api?format=rss":                             true,
+		"https://e.com/topic/rss":                                  true,
+		"https://e.com/india/2026/Nov/29/rss-chief-bhagwat-says-1": false,
+		"https://e.com/nation/feed-the-hungry-drive-2026":          false,
+		"https://e.com/feedback":                                   false,
+		"https://e.com/world/2026/12/10/a-long-story-slug":         false,
+		"https://e.com/about":                                      false,
+	} {
+		u, _ := url.Parse(raw)
+		if got := feedPath(u); got != want {
+			t.Errorf("feedPath(%s) = %v, want %v", raw, got, want)
+		}
 	}
 }
 
