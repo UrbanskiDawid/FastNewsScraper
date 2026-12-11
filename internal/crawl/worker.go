@@ -83,7 +83,7 @@ type Record struct {
 	ClassifyMS  *float64  `json:"classify_ms,omitempty"`
 	PublishedMS *float64  `json:"published_ms,omitempty"`
 	DedupeMS    *float64  `json:"dedupe_ms,omitempty"`
-	Hops        int       `json:"hops,omitempty"`     // redirect hops of the article fetch
+	Hops        int       `json:"hops"`               // redirect hops of the article fetch
 	Attempts    int       `json:"attempts,omitempty"` // fetch attempts (more than 1 after a challenge)
 	// SourceFirstRead: found on the finding source's first read (a source
 	// found late): no poll gap, the discovery delay is unsplit.
