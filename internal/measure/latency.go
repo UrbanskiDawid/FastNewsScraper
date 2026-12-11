@@ -25,20 +25,20 @@ var PartNames = []string{PartSiteLag, PartPollGap, PartDiscovery, PartQueue, Par
 
 // Meaning is what each part is: the stretch of time it covers.
 var Meaning = map[string]string{
-	PartSiteLag:    "the site's delay: from the publish time it stamps to the article appearing on the source that found it (at least this much)",
-	PartPollGap:    "our polling: from that source's previous answer (without the link) to the poll that found it (at most this much)",
-	PartDiscovery:  "found on a source's first read (the source was found late): site lag and poll gap together, not separable",
-	PartQueue:      "after the URL was found, waiting for a turn in the article queue (other articles and source polls go first)",
-	PartBudgetWait: "the article request was ready but the site's rate limit (rpm, crawl delay, cool-off) held it, every redirect hop",
-	PartFetch:      "the HTTP request on the wire until the body is read, redirect hops included",
-	PartProcess:    "our code after the body arrived: parse (title, description, social tags, date candidates), main text, classify, publish time, dedupe",
+	PartSiteLag:    "From the article's publish time until it appeared on the feed or page where we found it.",
+	PartPollGap:    "From our previous check of that feed or page until the check that found the article.",
+	PartDiscovery:  "Used when the article was already on the feed or page the first time we checked it; covers both steps above.",
+	PartQueue:      "From finding the article's link until its download started.",
+	PartBudgetWait: "Time the download waited for the site's request limit.",
+	PartFetch:      "Downloading the article page, redirects included.",
+	PartProcess:    "Reading the page: title, publish time, text, and whether it is an article.",
 }
 
 // Advice is what lowers each part, and whose it is.
 var Advice = map[string]string{
 	PartSiteLag:    "the site lists the article late on the source that found it: find a faster source (a latest-news list, a news sitemap, a JSON endpoint)",
 	PartPollGap:    "our polling: poll the best source more often (scheduler share) or ask for more rpm",
-	PartDiscovery:  "the finding source was itself found late (first read): discover sources sooner",
+	PartDiscovery:  "we found the feed or sitemap that listed it too late: find each site's feeds and sitemaps sooner after start",
 	PartQueue:      "the article waited for its turn: give new articles more of the requests, or ask for more rpm",
 	PartBudgetWait: "the rate limit held the fetch: rpm is the bottleneck, make the case for more budget",
 	PartFetch:      "slow server or redirect hops: fetch the final URL directly",

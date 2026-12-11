@@ -13,7 +13,7 @@ The fields are in `crawler_articles` (`articles.jsonl`); METRICS.md lists all of
 To answer *"for this domain, what is the latency, where does it go, and what would lower it?"*:
 
 - **Crawler · Site** (pick the site): *Where the latency goes, over time* and *Latency parts*. *Latest new articles* shows every part of every article.
-- **Crawler · Overview / Workers**: *Where the latency goes, per site*. One stacked bar per site, plus a table with the share of each part, the biggest part and the next step.
+- **Crawler · Overview / Workers**: *Where the latency goes, per site*. One stacked bar per site, plus a table with the share of each part and the biggest part.
 - From a terminal: `latencyreport -data /data [-site udn.com] [-since 6h]`. Inside the container: `docker compose exec crawler latencyreport -data /data -site udn.com`. Locally: `go run ./cmd/latencyreport -data data/`.
 
 ## The identity
@@ -29,7 +29,7 @@ To answer *"for this domain, what is the latency, where does it go, and what wou
 
 ```
 report_delay_s = site_lag_s + poll_gap_s                 discovery, split (the source had answered before)
-               | delay_s                                 discovery, unsplit (found on the source's first read)
+               | delay_s                                 discovery, unsplit (already on a feed or sitemap we had only just found)
                + queue_s + budget_wait_s + fetch_s + process_s      = queue_wait_s, all ours
 process_s      ≈ parse_ms + text_ms + classify_ms + published_ms + dedupe_ms   (/1000, plus a small rest)
 ```
@@ -144,7 +144,7 @@ Everything after the body arrives, until the record is emitted. `process_s = rep
 |---|---|
 | site lag | find a faster source (latest-news list, news sitemap, JSON endpoint) |
 | poll gap | poll the best source more often, or more rpm |
-| discovery (unsplit) | discover sources sooner |
+| discovery (unsplit) | find feeds and sitemaps sooner |
 | queue | give new articles more requests, or more rpm |
 | budget wait | rpm is the bottleneck: make the case for more budget |
 | fetch | slow server or redirects: fetch the final URL |

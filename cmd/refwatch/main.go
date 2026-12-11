@@ -66,6 +66,9 @@ func main() {
 		handler = oo.NewHandler(ship, "refwatch_logs", handler)
 	}
 	slog.SetDefault(slog.New(handler))
+	if ship != nil {
+		ship.Send("crawler_ref_compare", refsrc.SchemaRow(time.Now())) // every field in the schema from the start
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

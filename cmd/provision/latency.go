@@ -55,17 +55,6 @@ func biggestCase(exprs []string) string {
 	return b.String()
 }
 
-// adviceCase maps a part name (an SQL expression) to measure.Advice.
-func adviceCase(name string) string {
-	var b strings.Builder
-	b.WriteString("CASE " + name)
-	for _, p := range latencyParts {
-		fmt.Fprintf(&b, " WHEN '%s' THEN '%s'", p.name, strings.ReplaceAll(measure.Advice[p.name], "'", "''"))
-	}
-	b.WriteString(" ELSE '' END")
-	return b.String()
-}
-
 // partAverages are "avg(part) AS a<i>" columns for a GROUP BY.
 func partAverages() string {
 	var cols []string
@@ -86,11 +75,11 @@ func avgNames() []string {
 
 const latencySplitDesc = "Every new article's report latency (published → reported) split into parts that add up to it exactly: " +
 	"site lag (the site listed the article late on the source that found it) + poll gap (time since that source's previous answer: the most our polling added) " +
-	"or, when the source was found late (first read), discovery (unsplit); then ours after the URL is found: queue (waiting for a turn) + budget wait (rate limit) + fetch (on the wire, redirects) + processing (parse, main text, classify, publish time). " +
+	"or, when the article was already waiting on a feed or sitemap we had only just found, discovery (unsplit): site lag and poll gap together, not separable; then ours after the URL is found: queue (waiting for a turn) + budget wait (rate limit) + fetch (on the wire, redirects) + processing (parse, main text, classify, publish time). " +
 	"Averages, because averages add up and medians do not. Only articles reported since these fields exist. Each part explained: LATENCY.md."
 
 // latencySplitPerSiteTable: per site, the share of the latency each part
-// takes, the biggest part and what would lower it.
+// takes and the biggest part.
 func latencySplitPerSiteTable() panel {
 	a := avgNames()
 	ys := []string{"new", "p50 min", "p90 min", "avg min"}
@@ -104,13 +93,13 @@ func latencySplitPerSiteTable() panel {
   avg(report_delay_s) AS tot, ` + partAverages() + `
   FROM "crawler_articles" WHERE ` + splitNew + ` GROUP BY site),
 b AS (SELECT s.*, ` + biggestCase(a) + ` AS biggest FROM s)
-SELECT site AS x_axis_1, biggest AS x_axis_2, ` + adviceCase("biggest") + ` AS x_axis_3,
+SELECT site AS x_axis_1, biggest AS x_axis_2,
   n AS y_axis_1, round(p50 / 60.0, 1) AS y_axis_2, round(p90 / 60.0, 1) AS y_axis_3, round(tot / 60.0, 1) AS y_axis_4,
   ` + strings.Join(shares, ",\n  ") + `
 FROM b ORDER BY y_axis_4 DESC`
 	return decimals(1, table("Where the latency goes, per site",
-		latencySplitDesc+" % = the part's share of the site's average latency. biggest part = where to work first; next step = what lowers it.",
-		sql, []string{"site", "biggest part", "next step"}, ys))
+		latencySplitDesc+" % = the part's share of the site's average latency. biggest part = where to work first.",
+		sql, []string{"site", "biggest part"}, ys))
 }
 
 // latencySplitPerSiteChart: one horizontal bar per site, segments = the
@@ -141,20 +130,26 @@ FROM "crawler_articles" WHERE `+site+` AND `+splitNew+` GROUP BY x_axis_1 ORDER 
 }
 
 // latencySplitTable: one site, one row per part: p50, p90, average and its
-// share of the average latency.
+// share of the average latency. Articles without the site lag / poll gap
+// split (discovery, unsplit) are left out, so the parts add up to 100 %.
 func latencySplitTable(site string) panel {
 	var rows []string
-	for i, p := range latencyParts {
+	for _, p := range latencyParts {
+		if p.name == measure.PartDiscovery {
+			continue // these articles are left out (WHERE below)
+		}
 		rows = append(rows, fmt.Sprintf(`SELECT '%d. %s' AS x_axis_1, round(approx_percentile_cont(%s, 0.5), 1) AS y_axis_1,
   round(approx_percentile_cont(%s, 0.9), 1) AS y_axis_2, round(avg(%s), 1) AS y_axis_3,
   round(100.0 * avg(%s) / nullif(avg(report_delay_s), 0), 0) AS y_axis_4, '%s' AS x_axis_2 FROM b`,
-			i+1, p.name, p.expr, p.expr, p.expr, p.expr, strings.ReplaceAll(measure.Meaning[p.name], "'", "''")))
+			len(rows)+1, p.name, p.expr, p.expr, p.expr, p.expr, strings.ReplaceAll(measure.Meaning[p.name], "'", "''")))
 	}
-	sql := `WITH b AS (SELECT * FROM "crawler_articles" WHERE ` + site + ` AND ` + splitNew + `)
+	sql := `WITH b AS (SELECT * FROM "crawler_articles" WHERE ` + site + ` AND ` + splitNew + ` AND poll_gap_s IS NOT NULL)
 ` + strings.Join(rows, "\nUNION ALL\n") + `
 ORDER BY x_axis_1`
 	return decimals(1, table("Latency parts (s)",
-		latencySplitDesc+" One row per part, in pipeline order: what the part is, its p50 / p90 / average seconds and its share of the average latency. What lowers each part: Where the latency goes, per site (next step) and LATENCY.md.",
+		"How long a new article took from its publish time to our report, split into the steps it went through, in order. The steps add up to the total. "+
+			"Leaves out articles that were already listed the first time we read their feed or page (their wait cannot be split into site lag and poll gap). p50 s = a typical article, p90 s = the slow ones, avg s = the average, "+
+			"% of latency = the step's share of the average total. Only articles reported since these fields exist. Details: LATENCY.md.",
 		sql, []string{"part", "what it is"}, []string{"p50 s", "p90 s", "avg s", "% of latency"}))
 }
 
@@ -183,7 +178,7 @@ func latestNewArticles(site string) panel {
 		exprs[i] = p.expr
 	}
 	return decimals(1, table("Latest new articles",
-		"Newest report first, every part of each article's latency. total = published → reported = site lag + poll gap (or discovery unsplit, when the finding source was found late) + queue + budget wait + fetch + processing. "+
+		"Newest report first, every part of each article's latency. total = published → reported = site lag + poll gap (or discovery (unsplit), when the article was already waiting on a feed or sitemap we had only just found) + queue + budget wait + fetch + processing. "+
 			"site lag: the site listed it late on the source that found it. poll gap: time since that source's previous answer, the most our polling added. queue: waiting for a turn after the URL was found. budget wait: the rate limit held the fetch. fetch: on the wire, redirects (hops) included. "+
 			"processing (ms) = parse (title, description, canonical, social tags and date candidates, one HTML pass) + main text + classify (article or not) + timestamp (choosing the publish time) + dedupe. published via = where the publish time came from (jsonld, meta, feed, text, url…: its precision). Each part: LATENCY.md.",
 		`SELECT reported_at AS x_axis_1, title AS x_axis_2, url AS x_axis_3, published_at AS x_axis_4, published_source AS x_axis_5, source_kind AS x_axis_6,

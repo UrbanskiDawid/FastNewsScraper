@@ -530,3 +530,17 @@ func (t *Tracker) Load(path string) error {
 	}
 	return nil
 }
+
+// SchemaRow is a row with every field of crawler_ref_compare set, sent once
+// at startup. OpenObserve fails any query that names a field no row has had
+// yet ("Schema error: No field named ref_latency_s"), and lead_s,
+// our_latency_s and ref_latency_s are absent from many rows (ours_only,
+// ref_only, baseline), so a young stream would break the dashboard. Its site
+// and ref are empty and its side is "schema": every panel filters on site
+// and ref, so it is never counted.
+func SchemaRow(now time.Time) Row {
+	zero := 0.0
+	return Row{Time: now, Side: "schema", Title: "schema", OurClass: "schema", OurURL: "schema", RefURL: "schema",
+		MatchBy: "schema", PublishedAt: now, OurDiscoveredAt: now, OurReportedAt: now, RefSeenAt: now,
+		LeadS: &zero, Outcome: "schema", OurLatencyS: &zero, RefLatencyS: &zero, FinalisedAt: now}
+}

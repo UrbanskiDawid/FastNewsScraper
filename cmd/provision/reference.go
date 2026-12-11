@@ -30,12 +30,12 @@ func reference() dashboard {
 		QueryData: &queryData{StreamType: "logs", Stream: "crawler_site_stats", Field: "site", MaxRecordSize: 200, Filter: []any{}},
 		Options:   []any{},
 	}
-	first := "gdelt"
+	first := "gnews" // GDELT lists few of these sites; Google News lists them all
 	ref := variable{
 		Type: "custom", Name: "ref", Label: "Reference", Value: &first,
 		Options: []any{
-			map[string]any{"label": "gdelt", "value": "gdelt", "selected": true},
-			map[string]any{"label": "gnews", "value": "gnews", "selected": false},
+			map[string]any{"label": "gnews", "value": "gnews", "selected": true},
+			map[string]any{"label": "gdelt", "value": "gdelt", "selected": false},
 		},
 	}
 	b := newDashboard("Crawler · Reference",
@@ -43,6 +43,21 @@ func reference() dashboard {
 		"24h", []variable{site, ref})
 	l := &layout{}
 	const where = `site = '$site' AND ref = '$ref'`
+
+	// Live: raw counts, no matching, no settle window: shows data at once,
+	// for any range. The judged numbers below are the ones to trust.
+	b.add(l.next(gridCols/6, 8), metric("Live: our new articles",
+		"New articles we reported in the range (crawler_articles, class new). Live, not matched: compare with the next tile.",
+		`SELECT count(DISTINCT url) AS y_axis_1 FROM "crawler_articles" WHERE site = '$site' AND class = 'new'`))
+	b.add(l.next(gridCols/6, 8), metric("Live: reference listed",
+		"Articles the reference listed for this site in the range, by when it first had them (crawler_reference). Live, not matched. Includes articles from before the run.",
+		`SELECT count(*) AS y_axis_1 FROM "crawler_reference" WHERE `+where))
+	b.add(l.next(2*gridCols/3, 8), timeseries("line", "Live: reference items listed per 15 min",
+		"Not matched, no settle window: the reference's items for this site by when it first had them. A flat zero means the reference is not answering (see Reference polls per site).",
+		`SELECT histogram(_timestamp, '15 minute') AS x_axis_1, count(*) AS y_axis_1
+FROM "crawler_reference" WHERE `+where+` GROUP BY x_axis_1 ORDER BY x_axis_1`,
+		"", "reference listed"))
+	l.row()
 
 	// Volume: the minimum the comparison must show.
 	tiles := []struct{ title, desc, expr string }{
