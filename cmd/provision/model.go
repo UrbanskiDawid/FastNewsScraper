@@ -194,3 +194,11 @@ func decimals(n int, p panel) panel {
 	p.Config["decimals"] = n
 	return p
 }
+
+// symbols draws a marker at every point of a line chart, so a window with a
+// single bucket (or isolated buckets of a low-volume site) still shows data
+// instead of an empty chart.
+func symbols(p panel) panel {
+	p.Config["show_symbol"] = true
+	return p
+}

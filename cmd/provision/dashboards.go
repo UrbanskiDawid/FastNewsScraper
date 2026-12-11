@@ -155,12 +155,12 @@ func siteDetail() dashboard {
 		`SELECT round(100.0 * sum(CASE WHEN late THEN 1 ELSE 0 END) / nullif(count(*), 0), 0) AS y_axis_1 FROM "crawler_articles" WHERE `+site+` AND class = 'new'`)))
 	l.row()
 
-	b.add(l.next(gridCols, 12), decimals(1, timeseries("line", "Discovery latency (min)",
-		"p50 and p90 of publication → discovery in minutes, new articles, 15-minute buckets. Compare with the homepage poll interval: close = budget-bound. Low-volume sites leave gaps.",
-		`SELECT histogram(_timestamp, '15 minute') AS x_axis_1,
+	b.add(l.next(gridCols, 12), symbols(decimals(1, timeseries("line", "Discovery latency (min)",
+		"p50 and p90 of publication → discovery in minutes, new articles, 5-minute buckets. Compare with the homepage poll interval: close = budget-bound. Low-volume sites leave gaps.",
+		`SELECT histogram(_timestamp, '5 minute') AS x_axis_1,
   round(approx_percentile_cont(delay_s, 0.5) / 60.0, 1) AS y_axis_1, round(approx_percentile_cont(delay_s, 0.9) / 60.0, 1) AS y_axis_2
 FROM "crawler_articles" WHERE `+site+` AND class = 'new' GROUP BY x_axis_1 ORDER BY x_axis_1`,
-		"", "p50", "p90")))
+		"", "p50", "p90"))))
 	l.row()
 
 	b.add(l.next(gridCols/3, 9), table("Health (now)",
@@ -379,10 +379,10 @@ FROM "crawler_articles" WHERE class = 'new' GROUP BY x_axis_1 ORDER BY y_axis_2 
 
 // latencyPerSiteChart plots each site's median discovery latency over time.
 func latencyPerSiteChart() panel {
-	return decimals(1, timeseries("line", "Discovery latency p50 per site (min)",
-		"Median minutes from publication to discovery, new articles, 15-minute buckets, one line per site (click the legend to isolate one). Low-volume sites leave gaps. One site in detail: Crawler · Site.",
-		`SELECT histogram(_timestamp, '15 minute') AS x_axis_1, site AS breakdown_1,
+	return symbols(decimals(1, timeseries("line", "Discovery latency p50 per site (min)",
+		"Median minutes from publication to discovery, new articles, 5-minute buckets, one line per site (click the legend to isolate one). Low-volume sites leave gaps. One site in detail: Crawler · Site.",
+		`SELECT histogram(_timestamp, '5 minute') AS x_axis_1, site AS breakdown_1,
   round(approx_percentile_cont(delay_s, 0.5) / 60.0, 1) AS y_axis_1
 FROM "crawler_articles" WHERE class = 'new' GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,
-		"site", "p50 min"))
+		"site", "p50 min")))
 }
