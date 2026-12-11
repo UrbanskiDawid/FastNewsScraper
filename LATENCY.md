@@ -22,14 +22,12 @@ To answer *"for this domain, what is the latency, where does it go, and what wou
  published        URL found                  taken off      fetch         body         reported
  (site's stamp)   (a source lists it)        the queue      granted       read
      │── site lag ──┬── poll gap ──│── queue ──────│─ budget wait ─│─ fetch ─│─ processing ─│
-     │      (or discovery, unsplit)│               │               │         │              │
      └──────────── delay_s ────────┴──────────────────── queue_wait_s ─────────────────────┘
      └──────────────────────────────────── report_delay_s ─────────────────────────────────┘
 ```
 
 ```
-report_delay_s = site_lag_s + poll_gap_s                 discovery, split (the source had answered before)
-               | delay_s                                 discovery, unsplit (already on a feed or sitemap we had only just found)
+report_delay_s = site_lag_s + poll_gap_s                 = delay_s
                + queue_s + budget_wait_s + fetch_s + process_s      = queue_wait_s, all ours
 process_s      ≈ parse_ms + text_ms + classify_ms + published_ms + dedupe_ms   (/1000, plus a small rest)
 ```
@@ -63,22 +61,10 @@ The site lag also absorbs the **precision of the publish time**. A page that onl
 | whose | Ours, limited by the rpm budget. |
 | typical | Usually small: p50 3 s (sina) to 60–105 s (newindianexpress, cnnbrasil, zaobao at 2 rpm). Its average share is below 1 min everywhere except zaobao (1.9) and youm7 (1.6). |
 | lowers it | Poll the best source more often: a larger scheduler share, fewer polls on trailing sources. Or more rpm; budget utilisation is already ~100%. |
-| trade-off | More source polls leave fewer requests for article fetches, which grows the **queue** part (part 4). |
+| trade-off | More source polls leave fewer requests for article fetches, which grows the **queue** part (part 3). |
 | dashboard | *poll gap* segment and column; *Polling delay p50* tiles; *Budget share by source* (Site). |
 
-### 3. Discovery, unsplit: a source found late
-
-| | |
-|---|---|
-| what | An article listed on a source's **first read**: discovery found the source after the run started, and its first answer already lists articles dated after the start. They count as `new` (no age cutoff: slow sites really can be this slow), but with no earlier answer of that source the poll gap is unknown. |
-| measured | `delay_s` when `poll_gap_s` is absent. The record has `source_first_read: true` (since this change). Older records cannot tell the difference: there it can also mean a link found just after a restart that predates `source_prev_seen`. |
-| whose | Ours (discovery found the source late) and the site's (it listed the article late), in unknown proportions. |
-| typical | bbc.com: 662 of its 704 min average, from sitemaps found ~20 h into the run. eastmoney.com: 40 of 95 min. Zero on most sites. |
-| lowers it | Discover sources sooner: probe the likely feed and sitemap paths first, during the 1 req/s setup phase. |
-| trade-off | Setup requests are limited too (10 min at 1 req/s). |
-| dashboard | *discovery (unsplit)* segment; *discovery (unsplit) min* column in *Latest new articles*. |
-
-### 4. Queue: waiting for a turn
+### 3. Queue: waiting for a turn
 
 | | |
 |---|---|
@@ -90,7 +76,7 @@ The site lag also absorbs the **precision of the publish time**. A page that onl
 | trade-off | Fewer source polls raise the poll gap (part 2). The article fetch fills in the details (text, time), but the URL is already found. |
 | dashboard | *queue* segment and column; *Article queue per site*, *Oldest queued article per site*, *Articles queued now*, *Oldest queued article now* (Workers); *Article queue* (Site). |
 
-### 5. Budget wait: the rate limit
+### 4. Budget wait: the rate limit
 
 | | |
 |---|---|
@@ -101,18 +87,18 @@ The site lag also absorbs the **precision of the publish time**. A page that onl
 | lowers it | Only more rpm, or fewer requests elsewhere. Where this part dominates, it is the evidence to ask for more budget. |
 | dashboard | *budget wait* segment and column; *Budget utilisation %*. |
 
-### 6. Fetch: on the wire
+### 5. Fetch: on the wire
 
 | | |
 |---|---|
 | what | The HTTP round trips, from each budget grant to the body read, every redirect hop included. |
 | measured | `fetch_s = fetched_at − dequeued_at − budget_wait_s`. That is the wire time plus the microseconds between taking the item and calling the transport. `hops` = redirect hops. Also per request in `crawler_requests.ms`. |
-| whose | The site's server and the network. Each redirect costs a request and a wait (part 5). |
+| whose | The site's server and the network. Each redirect costs a request and a wait (part 4). |
 | typical | 0.1–2 s (per-site `response p50 ms` in *Budget and health per site*). |
 | lowers it | Fetch the final URL directly when a site always redirects (e.g. http→https, or a trailing slash). Keep connections warm. |
 | dashboard | *fetch* segment; *fetch s* and *hops* columns; *HTTP response time*. |
 
-### 7. Processing: our code
+### 6. Processing: our code
 
 Everything after the body arrives, until the record is emitted. `process_s = reported_at − fetched_at`, and inside it:
 
@@ -131,7 +117,7 @@ Everything after the body arrives, until the record is emitted. `process_s = rep
 | lowers it | A faster parser, or skipping the main text for the report. Not worth it unless this panel shows otherwise. |
 | dashboard | *processing* segment; *processing ms*, *parse (tags + dates) ms*, *main text ms*, *classify ms*, *timestamp ms*, *dedupe ms* columns; *Our processing per stage (ms)* (Overview). |
 
-### 8. After the report: shipping to OpenObserve (not counted)
+### 7. After the report: shipping to OpenObserve (not counted)
 
 `reported_at` is when the crawler emits the record. It is written to `articles.jsonl` at once, and the OpenObserve shipper (`internal/oo`) posts batches every second. The ~1 s before a record shows in the dashboards is outside `report_delay_s`; it is a property of the monitoring, not of discovery.
 
@@ -144,7 +130,6 @@ Everything after the body arrives, until the record is emitted. `process_s = rep
 |---|---|
 | site lag | find a faster source (latest-news list, news sitemap, JSON endpoint) |
 | poll gap | poll the best source more often, or more rpm |
-| discovery (unsplit) | find feeds and sitemaps sooner |
 | queue | give new articles more requests, or more rpm |
 | budget wait | rpm is the bottleneck: make the case for more budget |
 | fetch | slow server or redirects: fetch the final URL |
@@ -154,7 +139,8 @@ Everything after the body arrives, until the record is emitted. `process_s = rep
   - The poll gap is an upper bound and the site lag a lower bound: the true moment the link appeared lies between two polls.
   - The publish time is the site's own stamp, and only as precise as `published_source`.
   - Records from before 2026-12-11 have no stage fields. The split panels select `queue_s IS NOT NULL`, so averages are never mixed with them.
-  - Articles we never found are not in any of this; coverage covers them (METRICS.md → Coverage).
+  - Articles found on a source's **first read** (`source_first_read`, no `poll_gap_s`: the source was found after the run started and already listed them) cannot be split into site lag and poll gap. The split panels, `measure.Parts` and `latencyreport` leave them out (`poll_gap_s IS NOT NULL`); their total is still in every latency panel.
+  - Articles we never found are not in any of this; the reference comparison covers them (METRICS.md → Reference comparison).
 
 ## Worked example
 

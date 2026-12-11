@@ -10,7 +10,7 @@ func TestPartsSplit(t *testing.T) {
 	if !ok {
 		t.Fatal("not split")
 	}
-	want := []float64{70, 30, 0, 40, 12, 0.8, 0.02}
+	want := []float64{70, 30, 40, 12, 0.8, 0.02}
 	for i := range want {
 		if parts[i] != want[i] {
 			t.Fatalf("parts = %v, want %v", parts, want)
@@ -21,13 +21,9 @@ func TestPartsSplit(t *testing.T) {
 	}
 }
 
-func TestPartsUnsplitDiscovery(t *testing.T) {
-	parts, ok := Parts(Latency{DelayS: f(3000), QueueS: f(5), BudgetWaitS: f(1), FetchS: f(1), ProcessS: f(0)})
-	if !ok || parts[2] != 3000 || parts[0] != 0 || parts[1] != 0 {
-		t.Fatalf("parts = %v ok=%v", parts, ok)
-	}
-	if name, _ := Bottleneck(parts); name != PartDiscovery {
-		t.Fatalf("bottleneck = %q", name)
+func TestPartsFirstReadNotSplit(t *testing.T) {
+	if _, ok := Parts(Latency{DelayS: f(3000), QueueS: f(5), BudgetWaitS: f(1), FetchS: f(1), ProcessS: f(0)}); ok {
+		t.Fatal("an article found on a source's first read (no poll gap) must not split")
 	}
 }
 

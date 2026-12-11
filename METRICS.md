@@ -68,7 +68,7 @@ fetched too, with requests nothing new needs, and reported with
 | `parse_ms` | float | one HTML pass: title, description, canonical, social tags (Open Graph, Twitter) and every date candidate (one pass, so timed together) |
 | `text_ms`, `classify_ms`, `published_ms`, `dedupe_ms` | float | main text extraction; article / not-article classification; choosing the publish time from the candidates (the timestamp); duplicate check |
 | `hops`, `attempts` | int | redirect hops of the article fetch; fetch attempts (> 1 after a challenge) |
-| `source_first_read` | bool | found on the finding source's first read (a source found late): no `poll_gap_s`, the discovery delay is unsplit |
+| `source_first_read` | bool | found on the finding source's first read (a source found late): no `poll_gap_s`, so its latency is not split into parts |
 | `source_prev_seen` | time | the finding source's previous good answer (links, or 304 unchanged), which did not list the link yet: the link appeared after it. Absent for the first answer after the source's baseline (and for links found just after a deploy that predates this field) |
 | `poll_gap_s` | float | `discovered_at − source_prev_seen`: **the most our polling can have added** to the delay (about half of it on average). `new` only, when `source_prev_seen` is set (see *Discovery delay*) |
 | `site_lag_s` | float | `delay_s − poll_gap_s`, at least 0: **the least the site took** to list the article on that source after publishing it. Same conditions |
@@ -82,7 +82,7 @@ fetched too, with requests nothing new needs, and reported with
 | `duplicate_of` | string | class `duplicate` only: the URL the article was first fetched under |
 
 **Where the latency goes.** For a new article
-`report_delay_s = site_lag_s + poll_gap_s (or delay_s when unsplit) + queue_s + budget_wait_s + fetch_s + process_s`.
+`report_delay_s = site_lag_s + poll_gap_s + queue_s + budget_wait_s + fetch_s + process_s` (articles found on a source's first read have no `poll_gap_s` and are not split).
 Each part, how it is measured, whose it is and what lowers it: **LATENCY.md**. Dashboards: *Where the latency goes* (Overview, Workers, Site), *Latest new articles* (Site), *Our processing per stage* (Overview); terminal: `latencyreport`.
 
 ### `crawler_site_stats` — one snapshot per site every 30 s (`stats.jsonl`)

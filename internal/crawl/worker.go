@@ -86,7 +86,7 @@ type Record struct {
 	Hops        int       `json:"hops"`               // redirect hops of the article fetch
 	Attempts    int       `json:"attempts,omitempty"` // fetch attempts (more than 1 after a challenge)
 	// SourceFirstRead: found on the finding source's first read (a source
-	// found late): no poll gap, the discovery delay is unsplit.
+	// found late): no poll gap, so the latency is not split into parts.
 	SourceFirstRead bool `json:"source_first_read,omitempty"`
 	HasPublished    bool `json:"has_published"`
 	HasCanonical    bool `json:"has_canonical"`
@@ -162,7 +162,7 @@ type pending struct {
 	challenged    int       // times the fetch hit a challenge; dropped after maxChallenged
 	// firstRead: shown on the finding source's first read (a source found
 	// after the run started, its baseline listing an article dated after the
-	// start). The poll gap is unknown: its discovery delay stays unsplit.
+	// start). The poll gap is unknown, so its latency is not split.
 	firstRead bool
 }
 

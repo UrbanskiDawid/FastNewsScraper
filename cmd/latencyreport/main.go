@@ -51,7 +51,7 @@ type site struct {
 	totals []float64   // report_delay_s
 	parts  [][]float64 // per part, per article (seconds)
 	stages [][]float64 // processing stages (ms): parse, text, classify, timestamp, dedupe
-	old    int         // new articles from before the stage fields: not split
+	old    int         // new articles not split: from before the stage fields, or found on a source's first read
 }
 
 var stageNames = []string{"parse (tags + dates)", "main text", "classify", "timestamp", "dedupe"}
@@ -139,7 +139,7 @@ func report(w io.Writer, sites []*site, detail bool) {
 	fmt.Fprintln(w, "---|")
 	for _, s := range sites {
 		if len(s.totals) == 0 {
-			fmt.Fprintf(w, "| %s | 0 (%d before split) |%s\n", s.name, s.old, strings.Repeat(" |", len(measure.PartNames)+4))
+			fmt.Fprintf(w, "| %s | 0 (%d not split) |%s\n", s.name, s.old, strings.Repeat(" |", len(measure.PartNames)+4))
 			continue
 		}
 		tot := mean(s.totals)
@@ -170,7 +170,7 @@ func report(w io.Writer, sites []*site, detail bool) {
 		return
 	}
 	for _, s := range sites {
-		fmt.Fprintf(w, "\n## %s\n\n%d new articles split (%d older ones without the stage fields).\n\n", s.name, len(s.totals), s.old)
+		fmt.Fprintf(w, "\n## %s\n\n%d new articles split (%d not split: from before the stage fields, or found on a source's first read).\n\n", s.name, len(s.totals), s.old)
 		fmt.Fprintln(w, "| part | p50 s | p90 s | avg s | % of latency | what it is |")
 		fmt.Fprintln(w, "|---|---|---|---|---|---|")
 		tot := mean(s.totals)
