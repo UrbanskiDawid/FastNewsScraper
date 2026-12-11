@@ -18,10 +18,6 @@ type Site struct {
 	RPM    int    `yaml:"rpm" json:"rpm"`       // steady-state max requests/minute
 	P10    int    `yaml:"p10" json:"p10"`       // expected publish volume, articles/hour (optional)
 	P90    int    `yaml:"p90" json:"p90"`       // expected publish volume, articles/hour (optional)
-	// CrawlDelay (seconds, optional) is a minimum gap between requests to
-	// the site in every phase, setup included: for sites that block bursts
-	// (zaobao: robots.txt Crawl-delay: 10).
-	CrawlDelay float64 `yaml:"crawl_delay,omitempty" json:"crawl_delay,omitempty"`
 	// TZ (IANA name, optional) overrides the zone read from the page for
 	// times the site writes without one (eastmoney: no zone, and
 	// <html lang="en">). See measure.ResolvePublished for the full order.
@@ -120,8 +116,6 @@ func Parse(raw []byte) (*Config, error) {
 			return nil, fmt.Errorf("sites[%d] %s: invalid p10/p90 %d/%d", i, s.Domain, s.P10, s.P90)
 		case s.TZ != "" && !validTZ(s.TZ):
 			return nil, fmt.Errorf("sites[%d] %s: unknown tz %q (want an IANA name like Asia/Shanghai)", i, s.Domain, s.TZ)
-		case s.CrawlDelay < 0 || s.CrawlDelay > 600:
-			return nil, fmt.Errorf("sites[%d] %s: crawl_delay must be 0-600 seconds, got %g", i, s.Domain, s.CrawlDelay)
 		}
 		seen[s.Domain] = true
 	}

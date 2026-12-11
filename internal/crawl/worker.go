@@ -188,6 +188,11 @@ type Worker struct {
 	lastSave   time.Time
 	restored   bool // state came from an earlier process of this run
 
+	robotsRead   bool          // robots.txt has been read (or given up on) at the start
+	robotsTries  int           // challenged attempts at that first read
+	robotsDelay  time.Duration // its Crawl-delay, applied to the budget in every phase
+	robotsLogged bool
+
 	// counters for SiteStats
 	newLinks     int
 	skipped      int
@@ -244,7 +249,6 @@ func backoff(strikes int) time.Duration {
 
 func New(s sites.Site, cfg Config) *Worker {
 	w := newWorker(s, cfg)
-	w.budget.SetCrawlDelay(crawlDelay(s))
 	w.homeSrc = newSource(KindHome, w.home, "domain", time.Now())
 	w.srcs = []*Source{w.homeSrc}
 	if !cfg.NoDiscovery {
@@ -257,10 +261,6 @@ func New(s sites.Site, cfg Config) *Worker {
 // Restored reports whether the worker continues state saved by an earlier
 // process of this run.
 func (w *Worker) Restored() bool { return w.restored }
-
-func crawlDelay(s sites.Site) time.Duration {
-	return time.Duration(s.CrawlDelay * float64(time.Second))
-}
 
 func newWorker(s sites.Site, cfg Config) *Worker {
 	return &Worker{
@@ -311,10 +311,6 @@ func (w *Worker) Run(ctx context.Context) {
 				slog.Info("site rpm changed", "site", w.site.Domain, "old", w.site.RPM, "new", u.RPM)
 				w.budget.SetRPM(u.RPM)
 			}
-			if u.CrawlDelay != w.site.CrawlDelay {
-				slog.Info("site crawl delay changed", "site", w.site.Domain, "old", w.site.CrawlDelay, "new", u.CrawlDelay)
-				w.budget.SetCrawlDelay(crawlDelay(u))
-			}
 			w.site = u
 		default:
 		}
@@ -326,6 +322,12 @@ func (w *Worker) Run(ctx context.Context) {
 			case <-ctx.Done():
 			case <-time.After(min(time.Until(until), 5*time.Second)):
 			}
+			continue
+		}
+		// robots.txt goes first: its Crawl-delay paces every later request,
+		// setup included.
+		if !w.robotsRead {
+			w.readRobots(ctx)
 			continue
 		}
 		w.step(ctx)

@@ -81,6 +81,13 @@ func (b *Budget) SetCrawlDelay(d time.Duration) {
 	b.mu.Unlock()
 }
 
+// CrawlDelay is the minimum gap between requests.
+func (b *Budget) CrawlDelay() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.crawlDelay
+}
+
 // CoolOff holds every request until t (a later call may move it either way).
 func (b *Budget) CoolOff(t time.Time) {
 	b.mu.Lock()

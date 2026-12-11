@@ -55,6 +55,9 @@ type workerState struct {
 	CoolUntil  time.Time `json:"cool_until"`
 	Strikes    int       `json:"strikes"`
 
+	RobotsRead  bool    `json:"robots_read,omitempty"`
+	RobotsDelay float64 `json:"robots_delay,omitempty"` // seconds
+
 	Sources []sourceState  `json:"sources"` // srcs, in order: [0] is the homepage
 	Seen    []seenState    `json:"seen"`
 	Learner learnerState   `json:"learner"`
@@ -198,6 +201,7 @@ func (w *Worker) snapshot(now time.Time) workerState {
 		LastPoll: w.lastPoll, PollInterval: w.pollInterval, LastNewLink: w.lastNewLink,
 		Classes: w.classes, BestURL: w.bestURL,
 		BudgetUsed: w.budget.Used(), CoolUntil: w.budget.CoolingUntil(), Strikes: w.strikes,
+		RobotsRead: w.robotsRead, RobotsDelay: w.robotsDelay.Seconds(),
 	}
 	index := map[*Source]int{}
 	for i, s := range w.srcs {
@@ -256,6 +260,8 @@ func (w *Worker) restore(st workerState) {
 	}
 	w.strikes = st.Strikes
 	w.budget.Restore(st.BudgetUsed, st.CoolUntil)
+	w.robotsRead = st.RobotsRead
+	w.setRobotsDelay(st.RobotsDelay)
 
 	// all keeps the saved order, which sightings and Known masks index.
 	// Section pages are no longer polled (state from before they were

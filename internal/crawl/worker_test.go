@@ -178,7 +178,7 @@ func TestBackoffOnChallenge(t *testing.T) {
 	buf := captureLog(t)
 	waf := `<script>window.awsWafCookieDomainList = []</script>`
 	tr := &statusSeq{statuses: []int{202, 202, 202, 200}, bodies: []string{waf, waf, waf, `<a href="/news/2026/12/10/story-a1">x</a>`}}
-	w := New(sites.Site{Domain: "example.com", RPM: 60, CrawlDelay: 10}, Config{Transport: tr})
+	w := New(sites.Site{Domain: "example.com", RPM: 60}, Config{Transport: tr})
 	var cools []time.Duration
 	reasons := []string{
 		"challenged (status 202 challenge page), backing off 30s, 1 in a row",

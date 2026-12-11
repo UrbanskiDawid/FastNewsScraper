@@ -64,6 +64,11 @@ watcher starts a worker for it. Everything else is automatic:
    once, so discovery starts in the first seconds. If the bare domain does not
    answer, `www.` and `http://` are tried. Redirects are followed and then polled
    directly.
+   Before it, the very first request of a site is `robots.txt`: its
+   `Crawl-delay` (for `User-agent: *`, capped at 600 s) becomes the site's
+   minimum gap between requests in every phase, setup included, and is kept in
+   the state so a restart applies it at once (zaobao: 10 s). Each discovery
+   round re-reads it, so a changed value is followed.
 2. **Discovery** takes one request in three while candidates wait (`discover.go`):
    - feeds in `<head>` and feed links on the page, including pages that list feeds
    - `robots.txt` → sitemaps → news and today's children of sitemap indexes
@@ -80,8 +85,7 @@ watcher starts a worker for it. Everything else is automatic:
    - Once 5 pages of a URL template were all non-articles, it stops fetching that
      template, but still probes 1 in 20 in case that changes.
 
-Removing a site stops its worker. Changing `rpm` or `crawl_delay` applies in
-place.
+Removing a site stops its worker. Changing `rpm` applies in place.
 
 ![Log: source found events with site, kind, origin, items and URL](docs/img/logs-sources-found.png)
 *Sources the crawler found by itself in its first minutes, from nothing but the
@@ -236,9 +240,6 @@ State comes only from the run's own requests, as the rules require.
   place.
 
 **Next, with more time**
-- **Remove the last hand-set rules.**
-  - Apply robots.txt `Crawl-delay` automatically: it is parsed and logged, but
-    not applied. Today zaobao's comes from `sites.yaml`.
 - **Stop fetching startup articles in steady state.** They never count, yet in
   steady state they take one request in three until the backlog is drained.
   They should be fetched in setup only, or capped.

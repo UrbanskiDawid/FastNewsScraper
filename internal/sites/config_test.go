@@ -28,7 +28,7 @@ func TestParseErrors(t *testing.T) {
 		"empty":   "sites:\n  - {domain: '', rpm: 3}\n",
 		"path":    "sites:\n  - {domain: a.com/news, rpm: 3}\n",
 		"p10>p90": "sites:\n  - {domain: a.com, rpm: 3, p10: 9, p90: 1}\n",
-		"delay<0": "sites:\n  - {domain: a.com, rpm: 3, crawl_delay: -1}\n",
+		"delay":   "sites:\n  - {domain: a.com, rpm: 3, crawl_delay: 10}\n", // read from robots.txt, never set by hand
 		"syntax":  "sites: [\n",
 	} {
 		if _, err := Parse([]byte(y)); err == nil {

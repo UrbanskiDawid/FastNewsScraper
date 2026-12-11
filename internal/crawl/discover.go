@@ -247,13 +247,7 @@ func (w *Worker) probe(ctx context.Context, c candidate) {
 		return
 	}
 	if c.kind == candRobots {
-		maps, delay := page.ParseRobots(resp.Body)
-		for _, m := range maps {
-			d.add(candidate{url: m, kind: candSitemap, origin: "robots", prio: sitemapPrio(m)})
-		}
-		if delay > 0 && d.round == 0 {
-			slog.Info("robots.txt crawl delay", "site", w.site.Domain, "seconds", delay, "applied", false)
-		}
+		w.handleRobots(resp.Body)
 		return
 	}
 	doc := page.ParseXML(resp.FinalURL, resp.Body)

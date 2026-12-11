@@ -136,10 +136,10 @@ that source at the polls the budget allows.
 
 ### `crawler_logs` — every log line
 `level`, `msg` and one field per log attribute (`site`, `err`, `status`, `url`, …).
-Shown in the "Warnings and errors" panel.
+Shown in the *Warnings, errors and health changes* panel (Crawler · Site).
 
 Sources are logged as `source found` (INFO: `kind`, `url`, `origin`, `items`), `source retired` (INFO, with `reason`), `source dropped` /
-`source back` (INFO, with `reason`), `robots.txt crawl delay` (INFO, the value; not applied) and
+`source back` (INFO, with `reason`), `robots.txt crawl delay` (INFO: `seconds`, `applied=true`; logged on the first read and on every change) and
 `best source changed` (INFO: `from`, `to`, `kind`, `first_share`, `rate_per_h`, `lead_s`): the
 visible "switched to the faster source" event. `new article` lines carry `source` (kind) and `source_url`.
 
@@ -158,8 +158,10 @@ homepage. The whole site then **cools off**: no request for 30 s, doubling per
 consecutive challenge up to 15 min (a longer `Retry-After` is honoured, up to
 30 min); the first 200 ends it. Logged as `challenged, backing off` (WARN:
 `why`, `strikes`, `for`) and `challenge cleared` (INFO). An article that hits a
-challenge twice is skipped. Per-site `crawl_delay` (sites.yaml, seconds) is a
-minimum gap between requests in every phase, setup included.
+challenge twice is skipped. A site's robots.txt `Crawl-delay`
+(read as its first request, re-read each discovery round, kept in the state) is a
+minimum gap between requests in every phase, setup included. There is no
+hand-set delay in sites.yaml.
 
 ![Log: challenged, backing off and challenge cleared](docs/img/logs-backoff.png)
 *Challenges over 24 h: each one cools the site off (30 s, then 1 min on the second strike) and the first 200 clears it.*
@@ -219,7 +221,9 @@ dates the page had and which were rejected and why).
 ### Sources and the scheduler (`internal/crawl/source.go`, `discover.go`)
 A site is watched through several **sources**, found by the worker itself from
 nothing but the domain:
-1. The homepage (first request of the run; its links are the startup baseline).
+0. `robots.txt` (first request of the run): its `Crawl-delay` paces the site, its
+   `Sitemap:` lines are queued as candidates.
+1. The homepage (next request; its links are the startup baseline).
 2. Candidates, probed one request in three while any wait (request `kind:
    discover`), in this order: feeds in the homepage `<head>` (`link rel=alternate`);
    `robots.txt` (its `Sitemap:` lines); feed links in the page (and the feeds
@@ -428,14 +432,14 @@ Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
 - *Requests by kind*, *Status codes*, *HTTP response time (ms)*.
 - *Articles by class*.
 - *Article backlog*, *Homepage poll interval*, *Budget utilisation %*.
-- *Latest new articles* (with latency in min) and *Warnings and errors*.
+- *Latest new articles* (with latency in min) and *Warnings, errors and health changes*.
 
 Shown for chosun.com:
 
 ![chosun.com: Sources (now)](docs/img/site-chosun-sources.png)
 ![chosun.com: New articles by source kind](docs/img/site-chosun-by-kind.png)
 ![chosun.com: Budget share by source](docs/img/site-chosun-budget-share.png)
-![chosun.com: Discovery delay p50/p90](docs/img/site-chosun-delay.png)
+![chosun.com: Discovery latency (min), p50/p90](docs/img/site-chosun-delay.png)
 
 ## Known limits
 - Zoneless publish times are read in a zone taken from the page, `tz`, the
