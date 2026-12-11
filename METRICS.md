@@ -381,18 +381,22 @@ last 3 hours; refresh every 60 s.
 **Latency is the headline metric.** On the dashboards, *discovery latency* means
 the discovery delay (`delay_s`, publication → discovery, `new` articles; see
 *Discovery delay*), always shown in **minutes** with one decimal. Every board
-opens with it: as tiles (p50, p90), as a per-site number (*Discovery latency per
-site*) and as a per-site plot (*Discovery latency p50 per site*, 15-min buckets).
+opens with it: as tiles (p50, and *Polling delay p50 (s)*: the crawler's own
+part, the median `poll_gap_s`), as a per-site number (*Discovery latency per
+site*) and as a per-site plot (*Discovery latency p50 per site*, 5-min buckets).
+p90 and late % are in the per-site tables: a few articles a site lists hours
+late (old stories moved onto the homepage, a sitemap found late) dominate them,
+while the median and the polling delay show how fast the crawler is.
 HTTP round-trip time is called *response time* (`ms`) so the two are not confused.
 
 **Crawler · Workers** (newest run only, refresh 30 s): start here
 - Tiles: healthy workers · workers running · new articles discovered · startup
-  articles (not new) · requests sent · latency p50 (min) · latency p90 (min).
-- *Discovery latency per site*: new articles, latency p50 / p90 (min), late %, poll gap p50 and site lag p50 (min, see *Discovery delay*);
+  articles (not new) · requests sent · latency p50 (min) · polling delay p50 (s).
+- *Discovery latency per site*: new articles, latency p50 / p90 (min), late %, poll gap p50 and site lag p50 (min, see *Discovery delay*), polling delay p50 (s);
   worst site first · *Discovery latency p50 per site (min)*: one line per site.
 - *Workers*: one row per site: health (OK / STARTING / UNHEALTHY / STOPPED) and reason, phase,
-  rpm limit, requests sent, budget % (last 2 min), new articles, latency p50 / p90 (min),
-  startup (not new).
+  rpm limit, requests sent, budget % (last 2 min), new articles, latency p50 (min),
+  polling delay p50 (s), startup (not new).
 - *Articles reported, by class* (10-min buckets) · *Requests sent per minute*.
 
 ![Crawler · Workers](docs/img/dash-workers.png)
@@ -402,7 +406,7 @@ Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
 
 **Crawler · Overview** (all sites)
 - Health: tile *Healthy workers (now)*, table *Worker health (now)* (health + reason per site), chart *Healthy workers over time*.
-- Tiles: new articles · latency p50 (min) · requests · non-200 %.
+- Tiles: new articles · latency p50 (min) · polling delay p50 (s) · requests · non-200 %.
 - *Discovery latency per site* and *Discovery latency p50 per site (min)*: as on Workers.
 - *Discovery per site*: new / resurfaced / unknown / future, latency p50/p90 (min), % with
   publish time. Read: lots of `resurfaced` and few `new` = the homepage rotates
@@ -422,8 +426,8 @@ Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
 ![Healthy workers over time](docs/img/overview-health-over-time.png)
 
 **Crawler · Site** (pick the site at the top)
-- Tiles: latency p50 (min) · latency p90 (min) · new articles · late %.
-- *Discovery latency (min)*: p50 / p90, 15-min buckets, full width.
+- Tiles: latency p50 (min) · polling delay p50 (s) · new articles · latency p90 (min).
+- *Discovery latency (min)*: p50 / p90, 5-min buckets, full width.
 - Health: *Health (now)* (OK / STARTING / UNHEALTHY / STOPPED + reason), *Healthy (1 = ok)* per minute; health changes are listed in *Warnings, errors and health changes*.
 - *Sources (now)*: every source with kind, state, how it was found, first share, lead, lag,
   first / later finds, new/h, budget %, polls, 304 %; BEST marks the one it counts on.

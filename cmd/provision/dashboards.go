@@ -11,20 +11,23 @@ func overview() dashboard {
 		"All sites: budget use, health and discoveries. Definitions: METRICS.md.", "3h", nil)
 	l := &layout{}
 
-	b.add(l.next(gridCols/5, 7), metric("Healthy workers (now)",
+	b.add(l.next(gridCols/6, 7), metric("Healthy workers (now)",
 		"Last homepage poll answered 200 with article links on it, and a new article link was found recently.",
 		`WITH `+latestHealth+`
 SELECT sum(CASE WHEN healthy AND ts > `+nowMicros+` - 90000000 THEN 1 ELSE 0 END) AS y_axis_1 FROM h`))
-	b.add(l.next(gridCols/5, 7), metric("New articles",
+	b.add(l.next(gridCols/6, 7), metric("New articles",
 		"Articles published after the crawler started (class=new), deduplicated by URL.",
 		`SELECT count(DISTINCT url) AS y_axis_1 FROM "crawler_articles" WHERE class = 'new'`))
-	b.add(l.next(gridCols/5, 7), decimals(1, metric("Discovery latency p50 (min)",
+	b.add(l.next(gridCols/6, 7), decimals(1, metric("Discovery latency p50 (min)",
 		"Median minutes from publication to discovery, new articles only. Lower is better: speed is the goal.",
 		`SELECT round(approx_percentile_cont(delay_s, 0.5) / 60.0, 1) AS y_axis_1 FROM "crawler_articles" WHERE class = 'new'`)))
-	b.add(l.next(gridCols/5, 7), metric("Requests",
+	b.add(l.next(gridCols/6, 7), metric("Polling delay p50 (s)",
+		pollDelayDesc,
+		`SELECT `+pollDelay+` AS y_axis_1 FROM "crawler_articles" WHERE class = 'new'`))
+	b.add(l.next(gridCols/6, 7), metric("Requests",
 		"Every request sent, redirect hops included.",
 		`SELECT count(*) AS y_axis_1 FROM "crawler_requests"`))
-	b.add(l.next(gridCols/5, 7), metric("Non-200 responses %",
+	b.add(l.next(gridCols/6, 7), metric("Non-200 responses %",
 		"Errors, blocks (403, 202 challenge) and redirects, as a share of all requests.",
 		`SELECT round(100.0 * sum(CASE WHEN coalesce(status, 0) <> 200 THEN 1 ELSE 0 END) / count(*), 1) AS y_axis_1 FROM "crawler_requests"`))
 	l.row()
@@ -144,23 +147,23 @@ func siteDetail() dashboard {
 	b.add(l.next(gridCols/4, 7), decimals(1, metric("Discovery latency p50 (min)",
 		"Median minutes from publication to discovery, new articles of this site. Lower is better: speed is the goal.",
 		`SELECT round(approx_percentile_cont(delay_s, 0.5) / 60.0, 1) AS y_axis_1 FROM "crawler_articles" WHERE `+site+` AND class = 'new'`)))
-	b.add(l.next(gridCols/4, 7), decimals(1, metric("Discovery latency p90 (min)",
-		"90th percentile of minutes from publication to discovery, new articles of this site: the slow tail.",
-		`SELECT round(approx_percentile_cont(delay_s, 0.9) / 60.0, 1) AS y_axis_1 FROM "crawler_articles" WHERE `+site+` AND class = 'new'`)))
+	b.add(l.next(gridCols/4, 7), metric("Polling delay p50 (s)",
+		pollDelayDesc,
+		`SELECT `+pollDelay+` AS y_axis_1 FROM "crawler_articles" WHERE `+site+` AND class = 'new'`))
 	b.add(l.next(gridCols/4, 7), metric("New articles",
 		"Articles published after the crawler started (class=new), deduplicated by URL.",
 		`SELECT count(DISTINCT url) AS y_axis_1 FROM "crawler_articles" WHERE `+site+` AND class = 'new'`))
-	b.add(l.next(gridCols/4, 7), decimals(1, metric("Late %",
-		"Share of new articles found more than 30 min after publication.",
-		`SELECT round(100.0 * sum(CASE WHEN late THEN 1 ELSE 0 END) / nullif(count(*), 0), 0) AS y_axis_1 FROM "crawler_articles" WHERE `+site+` AND class = 'new'`)))
+	b.add(l.next(gridCols/4, 7), decimals(1, metric("Discovery latency p90 (min)",
+		"90th percentile of minutes from publication to discovery, new articles of this site: the slow tail, mostly articles the site listed late (see site lag in Crawler · Overview → Discovery latency per site).",
+		`SELECT round(approx_percentile_cont(delay_s, 0.9) / 60.0, 1) AS y_axis_1 FROM "crawler_articles" WHERE `+site+` AND class = 'new'`)))
 	l.row()
 
-	b.add(l.next(gridCols, 12), symbols(decimals(1, timeseries("line", "Discovery latency (min)",
-		"p50 and p90 of publication → discovery in minutes, new articles, 5-minute buckets. Compare with the homepage poll interval: close = budget-bound. Low-volume sites leave gaps.",
+	b.add(l.next(gridCols, 12), logLine("Discovery latency (min)",
+		"p50 and p90 of publication → discovery in minutes, new articles, 5-minute buckets, log scale (1 min and 10 h both readable). Compare with the homepage poll interval: close = budget-bound. Low-volume sites leave gaps.", "min",
 		`SELECT histogram(_timestamp, '5 minute') AS x_axis_1,
   round(approx_percentile_cont(delay_s, 0.5) / 60.0, 1) AS y_axis_1, round(approx_percentile_cont(delay_s, 0.9) / 60.0, 1) AS y_axis_2
 FROM "crawler_articles" WHERE `+site+` AND class = 'new' GROUP BY x_axis_1 ORDER BY x_axis_1`,
-		"", "p50", "p90"))))
+		"", "p50", "p90"))
 	l.row()
 
 	b.add(l.next(gridCols/3, 9), table("Health (now)",
@@ -312,9 +315,9 @@ WHERE _timestamp > `+nowMicros+` - 90000000`))
 	b.add(l.next(gridCols/7, 7), decimals(1, metric("Discovery latency p50 (min)",
 		"Median minutes from publication to discovery, new articles. Lower is better: speed is the goal.",
 		`SELECT round(approx_percentile_cont(delay_s, 0.5) / 60.0, 1) AS y_axis_1 FROM "crawler_articles" WHERE class = 'new'`)))
-	b.add(l.next(gridCols/7, 7), decimals(1, metric("Discovery latency p90 (min)",
-		"90th percentile of minutes from publication to discovery, new articles: the slow tail.",
-		`SELECT round(approx_percentile_cont(delay_s, 0.9) / 60.0, 1) AS y_axis_1 FROM "crawler_articles" WHERE class = 'new'`)))
+	b.add(l.next(gridCols/7, 7), metric("Polling delay p50 (s)",
+		pollDelayDesc,
+		`SELECT `+pollDelay+` AS y_axis_1 FROM "crawler_articles" WHERE class = 'new'`))
 	l.row()
 
 	b.add(l.next(gridCols/3, 16), latencyPerSiteTable())
@@ -322,7 +325,7 @@ WHERE _timestamp > `+nowMicros+` - 90000000`))
 	l.row()
 
 	b.add(l.next(gridCols, 20), decimals(1, table("Workers",
-		"health: OK = last homepage poll answered 200 with article links on it and new article links are being found; STARTING = loads with article links, no new article yet (not proven, not counted healthy); UNHEALTHY = the first check that failed is in reason (challenged … backing off = bot wall / rate limit, cooling off); STOPPED = no report for 90 s. budget % = use of the allowed rate over the last 2 min. startup = already on the homepage when the crawler started: reported, never counted as new.",
+		"health: OK = last homepage poll answered 200 with article links on it and new article links are being found; STARTING = loads with article links, no new article yet (not proven, not counted healthy); UNHEALTHY = the first check that failed is in reason (challenged … backing off = bot wall / rate limit, cooling off); STOPPED = no report for 90 s. budget % = use of the allowed rate over the last 2 min. polling delay = the most our polling added, median seconds (p90 and late %: Discovery latency per site). startup = already on the homepage when the crawler started: reported, never counted as new.",
 		`WITH st AS (
   SELECT site, max(_timestamp) AS last_ts, max(phase) AS phase, max(rpm_limit) AS rpm, max(budget_used_total) AS req,
     avg(CASE WHEN _timestamp > `+nowMicros+` - 120000000 THEN budget_util_pct END) AS util
@@ -331,7 +334,7 @@ ar AS (
   SELECT site, count(DISTINCT CASE WHEN class = 'new' THEN url END) AS new_articles,
     count(DISTINCT CASE WHEN class = 'startup' THEN url END) AS startup_articles,
     approx_percentile_cont(CASE WHEN class = 'new' THEN delay_s END, 0.5) AS p50,
-    approx_percentile_cont(CASE WHEN class = 'new' THEN delay_s END, 0.9) AS p90
+    approx_percentile_cont(CASE WHEN class = 'new' THEN poll_gap_s END, 0.5) AS poll_delay
   FROM "crawler_articles" GROUP BY site),
 `+latestHealth+`
 SELECT st.site AS x_axis_1,
@@ -341,11 +344,11 @@ SELECT st.site AS x_axis_1,
   st.phase AS x_axis_4,
   st.rpm AS y_axis_1, st.req AS y_axis_2, round(st.util) AS y_axis_3,
   coalesce(ar.new_articles, 0) AS y_axis_4, round(ar.p50 / 60.0, 1) AS y_axis_5,
-  round(ar.p90 / 60.0, 1) AS y_axis_6, coalesce(ar.startup_articles, 0) AS y_axis_7
+  round(ar.poll_delay) AS y_axis_6, coalesce(ar.startup_articles, 0) AS y_axis_7
 FROM st LEFT JOIN ar ON st.site = ar.site LEFT JOIN h ON st.site = h.site
 ORDER BY x_axis_2 DESC, y_axis_4 DESC`,
 		[]string{"site", "health", "reason", "phase"},
-		[]string{"rpm limit", "requests sent", "budget %", "new articles", "latency p50 min", "latency p90 min", "startup (not new)"})))
+		[]string{"rpm limit", "requests sent", "budget %", "new articles", "latency p50 min", "polling delay p50 s", "startup (not new)"})))
 	l.row()
 
 	b.add(l.next(gridCols/2, 12), timeseries("bar", "Articles reported, by class",
@@ -361,28 +364,37 @@ FROM "crawler_requests" GROUP BY x_axis_1 ORDER BY x_axis_1`,
 	return b
 }
 
+// pollDelay is the crawler's own part of the discovery delay: the median
+// poll gap (discovered − the finding source's previous answer, which did not
+// list the link yet), in seconds. At most this much of the delay is ours; the
+// rest is the time the site took to list the article.
+const pollDelay = `round(approx_percentile_cont(poll_gap_s, 0.5), 0)`
+
+const pollDelayDesc = "The crawler's part of the discovery delay, median seconds: time between the poll that found an article and the previous poll of the same source, which did not list it yet. At most this much of the delay is ours; the rest is the site listing the article late (old stories moved onto the homepage, slow sitemaps). Only articles whose source had a previous answer."
+
 // latencyPerSiteTable is the headline number per site: discovery latency
 // (publication → discovery) of new articles, worst site first.
 func latencyPerSiteTable() panel {
 	return decimals(1, table("Discovery latency per site",
-		"Minutes from publication to discovery, new articles only. late % = found more than 30 min after publication. Split of the delay: poll gap = time since the finding source's previous answer (the most our polling added); site lag = the rest (the least the site took to list the article). Site lag ≫ poll gap: find a faster source; poll gap ≈ delay: the budget is the limit. Worst site first. Not HTTP latency.",
+		"Minutes from publication to discovery, new articles only. late % = found more than 30 min after publication. Split of the delay: poll gap = time since the finding source's previous answer (the most our polling added); site lag = the rest (the least the site took to list the article). Site lag ≫ poll gap: find a faster source; poll gap ≈ delay: the budget is the limit. polling delay p50 s = the same poll gap in seconds. Worst p50 first. Not HTTP latency.",
 		`SELECT site AS x_axis_1, count(DISTINCT url) AS y_axis_1,
   round(approx_percentile_cont(delay_s, 0.5) / 60.0, 1) AS y_axis_2,
   round(approx_percentile_cont(delay_s, 0.9) / 60.0, 1) AS y_axis_3,
   round(100.0 * sum(CASE WHEN late THEN 1 ELSE 0 END) / count(*), 0) AS y_axis_4,
   round(approx_percentile_cont(poll_gap_s, 0.5) / 60.0, 1) AS y_axis_5,
-  round(approx_percentile_cont(site_lag_s, 0.5) / 60.0, 1) AS y_axis_6
+  round(approx_percentile_cont(site_lag_s, 0.5) / 60.0, 1) AS y_axis_6,
+  `+pollDelay+` AS y_axis_7
 FROM "crawler_articles" WHERE class = 'new' GROUP BY x_axis_1 ORDER BY y_axis_2 DESC`,
 		[]string{"site"},
-		[]string{"new", "p50 min", "p90 min", "late %", "poll gap p50 min", "site lag p50 min"}))
+		[]string{"new", "p50 min", "p90 min", "late %", "poll gap p50 min", "site lag p50 min", "polling delay p50 s"}))
 }
 
 // latencyPerSiteChart plots each site's median discovery latency over time.
 func latencyPerSiteChart() panel {
-	return symbols(decimals(1, timeseries("line", "Discovery latency p50 per site (min)",
-		"Median minutes from publication to discovery, new articles, 5-minute buckets, one line per site (click the legend to isolate one). Low-volume sites leave gaps. One site in detail: Crawler · Site.",
+	return logLine("Discovery latency p50 per site (min)",
+		"Median minutes from publication to discovery, new articles, 5-minute buckets, log scale, one line per site (click the legend to isolate one). Low-volume sites leave gaps. One site in detail: Crawler · Site.", "min",
 		`SELECT histogram(_timestamp, '5 minute') AS x_axis_1, site AS breakdown_1,
   round(approx_percentile_cont(delay_s, 0.5) / 60.0, 1) AS y_axis_1
 FROM "crawler_articles" WHERE class = 'new' GROUP BY x_axis_1, breakdown_1 ORDER BY x_axis_1`,
-		"site", "p50 min")))
+		"site", "p50 min")
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -63,6 +64,9 @@ type panel struct {
 	QueryType   string         `json:"queryType"`
 	Queries     []query        `json:"queries"`
 	Layout      grid           `json:"layout"`
+	// CustomChart is the JavaScript of a custom_chart panel: it reads the
+	// query rows from data[0] and sets option (an ECharts option).
+	CustomChart string `json:"customChartContent,omitempty"`
 }
 
 type query struct {
@@ -189,16 +193,58 @@ func timeseries(typ, title, desc, sql, br string, ys ...string) panel {
 	return sqlPanel(typ, title, desc, sql, []string{"time"}, br, ys)
 }
 
-// decimals sets how many decimals a panel shows (sqlPanel defaults to 0).
-func decimals(n int, p panel) panel {
-	p.Config["decimals"] = n
+// logLine is a line chart with a log-scale y axis, so minutes and hours stay
+// readable together (OpenObserve's own line chart has no log axis). It is a
+// custom_chart over the same SQL contract as timeseries: x_axis_1 is the time
+// bucket, breakdown_1 the series name if br != "", y_axis_1..n are labelled ys.
+// Values at or below 0.1 are drawn at 0.1 (a log axis has no 0); the tooltip
+// shows the real value.
+func logLine(title, desc, unit, sql, br string, ys ...string) panel {
+	p := sqlPanel("custom_chart", title, desc, sql, []string{"time"}, br, ys)
+	labels, _ := json.Marshal(ys)
+	p.CustomChart = fmt.Sprintf(logLineJS, labels, br != "", unit)
 	return p
 }
 
-// symbols draws a marker at every point of a line chart, so a window with a
-// single bucket (or isolated buckets of a low-volume site) still shows data
-// instead of an empty chart.
-func symbols(p panel) panel {
-	p.Config["show_symbol"] = true
+const logLineJS = `
+var LABELS = %s, BREAKDOWN = %t, UNIT = %q, FLOOR = 0.1;
+var rows = Array.isArray(data[0]) ? data[0] : [];
+var series = {}, order = [];
+var toTime = function (v) {
+  if (typeof v === "number") return v > 1e14 ? v / 1000 : v;
+  var s = String(v);
+  return Date.parse(/Z|[+-]\d\d:?\d\d$/.test(s) ? s : s + "Z");
+};
+for (var i = 0; i < rows.length; i++) {
+  var r = rows[i], t = toTime(r.x_axis_1);
+  for (var k = 0; k < LABELS.length; k++) {
+    var v = r["y_axis_" + (k + 1)];
+    if (v === null || v === undefined || v === "") continue;
+    var name = BREAKDOWN ? String(r.breakdown_1) + (LABELS.length > 1 ? " " + LABELS[k] : "") : LABELS[k];
+    if (!series[name]) { series[name] = []; order.push(name); }
+    series[name].push([t, Math.max(Number(v), FLOOR), Number(v)]);
+  }
+}
+option = {
+  backgroundColor: "transparent",
+  animation: false,
+  legend: { type: "scroll", bottom: 0, textStyle: { color: "#888" } },
+  grid: { left: 50, right: 20, top: 20, bottom: 50 },
+  // No formatter: the option leaves a sandboxed iframe, functions are
+  // dropped. encode.tooltip shows the real value (dimension 2) instead.
+  tooltip: { trigger: "axis", confine: true },
+  xAxis: { type: "time", axisLabel: { color: "#888" } },
+  yAxis: { type: "log", logBase: 10, min: FLOOR, name: UNIT + " (log)", nameTextStyle: { color: "#888" },
+    axisLabel: { color: "#888" }, splitLine: { lineStyle: { opacity: 0.3 } } },
+  series: order.map(function (n) {
+    return { name: n, type: "line", showSymbol: true, symbolSize: 5, connectNulls: false,
+      dimensions: ["time", "plotted", UNIT], encode: { x: 0, y: 1, tooltip: [2] }, data: series[n] };
+  })
+};
+`
+
+// decimals sets how many decimals a panel shows (sqlPanel defaults to 0).
+func decimals(n int, p panel) panel {
+	p.Config["decimals"] = n
 	return p
 }
