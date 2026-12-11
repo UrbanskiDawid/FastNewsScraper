@@ -148,14 +148,14 @@ func latencySplitTable(site string) panel {
 		rows = append(rows, fmt.Sprintf(`SELECT '%d. %s' AS x_axis_1, round(approx_percentile_cont(%s, 0.5), 1) AS y_axis_1,
   round(approx_percentile_cont(%s, 0.9), 1) AS y_axis_2, round(avg(%s), 1) AS y_axis_3,
   round(100.0 * avg(%s) / nullif(avg(report_delay_s), 0), 0) AS y_axis_4, '%s' AS x_axis_2 FROM b`,
-			i+1, p.name, p.expr, p.expr, p.expr, p.expr, strings.ReplaceAll(measure.Advice[p.name], "'", "''")))
+			i+1, p.name, p.expr, p.expr, p.expr, p.expr, strings.ReplaceAll(measure.Meaning[p.name], "'", "''")))
 	}
 	sql := `WITH b AS (SELECT * FROM "crawler_articles" WHERE ` + site + ` AND ` + splitNew + `)
 ` + strings.Join(rows, "\nUNION ALL\n") + `
 ORDER BY x_axis_1`
 	return decimals(1, table("Latency parts (s)",
-		latencySplitDesc+" One row per part, in pipeline order: p50 / p90 / average seconds and the share of the average latency.",
-		sql, []string{"part", "what lowers it"}, []string{"p50 s", "p90 s", "avg s", "% of latency"}))
+		latencySplitDesc+" One row per part, in pipeline order: what the part is, its p50 / p90 / average seconds and its share of the average latency. What lowers each part: Where the latency goes, per site (next step) and LATENCY.md.",
+		sql, []string{"part", "what it is"}, []string{"p50 s", "p90 s", "avg s", "% of latency"}))
 }
 
 // processingPerSite: our own processing stages, milliseconds. Shows

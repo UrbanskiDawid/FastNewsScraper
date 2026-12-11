@@ -36,8 +36,8 @@ func TestPartsMissing(t *testing.T) {
 		t.Fatal("a record without stage fields must not split")
 	}
 	for _, n := range PartNames {
-		if Advice[n] == "" {
-			t.Errorf("no advice for %q", n)
+		if Advice[n] == "" || Meaning[n] == "" {
+			t.Errorf("no advice or meaning for %q", n)
 		}
 	}
 }

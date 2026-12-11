@@ -23,6 +23,17 @@ const (
 // PartNames lists every part in pipeline order.
 var PartNames = []string{PartSiteLag, PartPollGap, PartDiscovery, PartQueue, PartBudgetWait, PartFetch, PartProcess}
 
+// Meaning is what each part is: the stretch of time it covers.
+var Meaning = map[string]string{
+	PartSiteLag:    "the site's delay: from the publish time it stamps to the article appearing on the source that found it (at least this much)",
+	PartPollGap:    "our polling: from that source's previous answer (without the link) to the poll that found it (at most this much)",
+	PartDiscovery:  "found on a source's first read (the source was found late): site lag and poll gap together, not separable",
+	PartQueue:      "after the URL was found, waiting for a turn in the article queue (other articles and source polls go first)",
+	PartBudgetWait: "the article request was ready but the site's rate limit (rpm, crawl delay, cool-off) held it, every redirect hop",
+	PartFetch:      "the HTTP request on the wire until the body is read, redirect hops included",
+	PartProcess:    "our code after the body arrived: parse (title, description, social tags, date candidates), main text, classify, publish time, dedupe",
+}
+
 // Advice is what lowers each part, and whose it is.
 var Advice = map[string]string{
 	PartSiteLag:    "the site lists the article late on the source that found it: find a faster source (a latest-news list, a news sitemap, a JSON endpoint)",

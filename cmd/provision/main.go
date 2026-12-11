@@ -26,7 +26,7 @@ func main() {
 	dry := flag.Bool("dry-run", false, "print the dashboards as JSON, send nothing")
 	flag.Parse()
 
-	boards := []dashboard{workers(), overview(), siteDetail()}
+	boards := []dashboard{workers(), overview(), siteDetail(), reference()}
 	if *dry {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")

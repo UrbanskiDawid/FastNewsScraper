@@ -14,9 +14,11 @@
 # which deploy/deploy.sh creates once and never changes:
 #   OO_USER, OO_PASSWORD, OO_TOKEN
 # Streams (org "default"): crawler_logs, crawler_requests, crawler_articles,
-# crawler_site_stats (fields: METRICS.md).
+# crawler_site_stats; from refwatch: crawler_ref_compare, crawler_reference,
+# crawler_ref_polls, refwatch_logs (fields: METRICS.md).
 #
-# Dashboards ("Crawler · Workers", "Crawler · Overview", "Crawler · Site") are defined in
+# Dashboards ("Crawler · Workers", "Crawler · Overview", "Crawler · Site",
+# "Crawler · Reference") are defined in
 # cmd/provision and upserted by the one-shot "provision" service on every
 # `docker compose up`, so they survive restarts, redeploys and data wipes.
 # UI edits to them are overwritten on the next deploy.
@@ -29,6 +31,10 @@ services:
       ZO_ROOT_USER_PASSWORD: ${OO_PASSWORD:?missing}
       ZO_ROOT_USER_TOKEN: ${OO_TOKEN:?missing}   # fixed ingestion token: survives restarts
       ZO_DATA_DIR: /data
+      # Reference comparison rows (crawler_ref_compare) carry the article's
+      # time, which is at least the 3 h settle window old; the default only
+      # accepts rows up to 5 h old, so an outage of refwatch would lose rows.
+      ZO_INGEST_ALLOWED_UPTO: "72"
     volumes:
       - ./openobserve-data:/data
     ports:
@@ -48,6 +54,27 @@ services:
       OO_ORG: default
       OO_USER: ${OO_USER}
       OO_PASSWORD: ${OO_PASSWORD}
+
+  # Compares the crawler with outside references (GDELT, Google News) per
+  # site: evaluation only. Talks only to the references' hosts, never to a
+  # crawled site; reads data/articles.jsonl, writes only data/ref/.
+  refwatch:
+    image: news-crawler:latest
+    entrypoint: ["refwatch"]
+    command: ["-sites", "/config/sites.yaml", "-data", "/data"]
+    depends_on: [crawler]   # the image is built by the crawler service
+    restart: unless-stopped
+    environment:
+      OO_URL: http://openobserve:5080
+      OO_ORG: default
+      OO_USER: ${OO_USER}
+      OO_TOKEN: ${OO_TOKEN}
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "3" }
 
   crawler:
     build: .
