@@ -20,11 +20,13 @@ Locally: `go run ./cmd/crawler -sites sites.yaml -data data`. The dashboards are
 (`127.0.0.1:5080` on the server, through an SSH tunnel): *Crawler · Workers*,
 *Crawler · Overview*, *Crawler · Site*, and *Crawler · Reference* (each site against Google News). Every panel is shown in [METRICS.md](METRICS.md#dashboards).
 
-![Crawler · Workers dashboard: 19 workers, 2,070 new articles, 20,386 requests, discovery delay p50 4 min](docs/img/dash-workers.png)
-*Crawler · Workers on the live run (11 Dec 2026, last 3 h): 19 sites, 2,070 new
-articles, discovery delay p50 of 4 min, and every site at 99–100 % of its request
-budget. UNHEALTHY rows name the failed check (here: no new article within the
-expected gap).*
+![Crawler · Workers dashboard: 16 of 19 workers healthy, 2,469 new articles, 20,379 requests, report latency p50 6.4 min](docs/img/dash-workers.png)
+*Crawler · Workers on the live run (11 Dec 2026, last 3 h): 16 of 19 sites healthy,
+2,469 new articles, report latency p50 of 6.4 min (queue wait 42 s, polling delay
+6 s), and every site at 100 % of its request budget. The three UNHEALTHY rows name
+the failed check (here: no new article within the expected gap). The queue panels
+and *Where the latency goes* show where the rest of the latency sits: bbc.com is
+the outlier, with 340 articles queued, the oldest waiting 215 min.*
 
 ## Architecture
 
@@ -89,16 +91,21 @@ watcher starts a worker for it. Everything else is automatic:
 Removing a site stops its worker. Changing `rpm` applies in place.
 
 ![Log: source found events with site, kind, origin, items and URL](docs/img/logs-sources-found.png)
-*Sources the crawler found by itself in its first minutes, from nothing but the
-domain: feeds from feed directories, sitemaps from `robots.txt` and sitemap
-indexes (`crawler_logs`, `msg = 'source found'`).*
+*Sources the crawler found by itself in the first seconds of its first run (10 Dec
+2026, 17:35), from nothing but the domain: feeds from `<link rel=alternate>` tags,
+homepage links, feed directories and guessed paths, sitemaps from `robots.txt` and
+sitemap indexes (`crawler_logs`, `msg = 'source found'`, oldest first; `origin` says
+how each was found).*
 
-![chosun.com sources: the news sitemap is BEST with 1,121 first finds and 65 % of the budget](docs/img/site-chosun-sources.png)
-*What it learned on chosun.com: the news sitemap shows new articles first (1,121
-first finds against 18 for the homepage), so the scheduler gives it 65 % of the
-budget. The homepage and category sitemaps keep only exploration polls.*
+![chosun.com sources: the news sitemap is BEST with 1,412 first finds and 74 % of the budget](docs/img/site-chosun-sources.png)
+*What it learned on chosun.com: the news sitemap shows new articles first (1,412
+first finds against 25 for the homepage), so the scheduler gives it 74 % of the
+budget. The homepage and the category sitemaps keep only exploration polls
+(2–5 % each).*
 
 ![chosun.com: budget share by source over 3 hours](docs/img/site-chosun-budget-share.png)
+*The same split over time: the news sitemap holds roughly 45–85 % of chosun.com's
+budget, every other source stays under 10 %.*
 
 ## Using the budget
 
@@ -128,15 +135,18 @@ budget. The homepage and category sitemaps keep only exploration polls.*
 - **Proof:** `requests.jsonl` (and the `crawler_requests` stream) logs every
   request with its grant time, so spacing and the 60 s window can be re-checked.
 
-![Budget and health per site: requests equal rpm × 180 min, ok % 99–100](docs/img/overview-budget.png)
-*Over 3 h every site sent exactly its allowance (3 rpm → 540 requests, 10 rpm →
-1,799, 30 rpm → 5,386) and nothing more, with 99–100 % of answers OK. The
-columns show where the budget went: homepage, feeds and sitemaps, discovery,
-article fetches.*
+![Budget and health per site: requests stay within rpm × 180 min, ok % 98–100](docs/img/overview-budget.png)
+*Over 3 h every site stayed within its allowance of rpm × 180 min (3 rpm → 535
+requests of 540, 10 rpm → 1,794 of 1,800, 30 rpm → 5,359 of 5,400) and never
+went over, with 98–100 % of answers OK. The columns show where the budget went:
+homepage, feeds and sitemaps, discovery, article fetches and redirect hops, then
+the response time (p50, p95).*
 
 ![Log: challenged, backing off and challenge cleared events](docs/img/logs-backoff.png)
-*Backoff in practice: cnnbrasil.com.br answered 403, the site cooled off for 30 s,
-then 1 min on the second strike, and resumed on the first good answer.*
+*Backoff in practice (last 24 h): cnnbrasil.com.br answered 403 on the homepage, the
+site cooled off for 30 s, then 1 min on the second strike, and resumed on the first
+good answer. udn.com and mediapart.fr hit a Cloudflare challenge, youm7.com a 503;
+each cooled off for 30 s.*
 
 ## Measuring itself
 
@@ -154,10 +164,11 @@ wrong. `future` catches times in the future (a time-zone bug or a scheduled
 post) and keeps them out of the delay figures. `published_zone` shows which
 zone guess was used. Both are explained in METRICS.md.
 
-![Discovery per site: new articles and delay p50/p90 per site](docs/img/overview-discovery.png)
-*Discovery per site over 3 h: new articles and their delay. Delay p50 is
-1–6 min on most sites; zaobao.com.sg (2 rpm, behind a WAF) is the slow one. Nearly
-every article has a publish time, so the delay can be measured.*
+![Discovery per site: new articles and report latency p50/p90 per site](docs/img/overview-discovery.png)
+*Discovery per site over 3 h: new articles and their report latency. The p50 is
+1–10 min on most sites; bbc.com (868 min) and hurriyet.com.tr (154 min) are the slow
+ones, and *Where the latency goes* shows which part. Nearly every article has a
+publish time (80–100 %), so the latency can be measured.*
 
 ## Visibility
 
@@ -177,7 +188,7 @@ every article has a publish time, so the delay can be measured.*
 
 ![Log: live new article events with site, source and URL](docs/img/logs-new-articles.png)
 *The live feed: one `new article` line per discovery, with the site, the source
-that showed it first and the URL (last 15 min).*
+(`source_url`) that showed it first and the article URL (last 15 min).*
 
 ## A continuous run
 

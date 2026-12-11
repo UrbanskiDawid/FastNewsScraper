@@ -176,10 +176,10 @@ visible "switched to the faster source" event. `new article` lines carry `source
 Health changes are logged as `worker starting` (INFO, page ok but nothing new yet), `worker healthy` (INFO) and `worker unhealthy` (WARN, with `reason`).
 
 ![Log: source found events](docs/img/logs-sources-found.png)
-*`source found`: the sources each worker found on its own (kind, how, items on the first read).*
+*`source found`: the sources each worker found on its own (kind, `origin` = how it was found, items on the first read). Shown: the first ones of the first run, oldest first.*
 
 ![Log: new article events](docs/img/logs-new-articles.png)
-*`new article`: one line per discovery, with `source_url` = the source that showed it first.*
+*`new article`: one line per discovery (last 15 min), with `source_url` = the source that showed it first.*
 
 Backoff: a response is a **challenge** when it is 429 or 503, carries
 `cf-mitigated: challenge` or `x-amzn-waf-action`, or is a 202/403 that is a
@@ -194,7 +194,7 @@ minimum gap between requests in every phase, setup included. There is no
 hand-set delay in sites.yaml.
 
 ![Log: challenged, backing off and challenge cleared](docs/img/logs-backoff.png)
-*Challenges over 24 h: each one cools the site off (30 s, then 1 min on the second strike) and the first 200 clears it.*
+*Challenges over 24 h (35 events): each one cools the site off (30 s, then 1 min on the second strike, as for cnnbrasil.com.br) and the first 200 clears it. `why` names the trigger: a Cloudflare challenge, a 403 on the homepage or a 503.*
 
 "No articles" alarms (`level=ERROR`), both meaning a site is being missed:
 - `no article links on homepage`: a 200 homepage had no link that looks like an article
@@ -465,15 +465,21 @@ HTTP round-trip time is called *response time* (`ms`) so the two are not confuse
   articles (not new) · requests sent · report latency p50 (min) · queue wait p50 (s) · polling delay p50 (s).
 - *Report latency per site*: new articles, report latency p50 / p90 (min), late %, poll gap p50, site lag p50 and queue wait p50 (min, see *Report latency*);
   worst site first · *Report latency p50 per site (min)*: one line per site, log scale.
+- *Articles queued now* · *Oldest queued article now (min)*: new articles found but not fetched yet,
+  and how long the longest one has waited. A steady climb = fetches falling behind.
+- *Where the latency goes, per site (avg min)* (stacked bars) and *Where the latency goes, per site* (table with
+  the share of each part and the biggest part): see LATENCY.md.
 - *Workers*: one row per site: health (OK / STARTING / UNHEALTHY / STOPPED) and reason, phase,
   rpm limit, requests sent, budget % (last 2 min), new articles, report latency p50 (min),
-  polling delay p50 (s), startup (not new).
+  polling delay p50 (s), startup (not new), queue now, oldest queued (min).
+- *Article queue per site* · *Oldest queued article per site (min)*: the same queue numbers over time, one line per site.
 - *Articles reported, by class* (10-min buckets) · *Requests sent per minute*.
 
 ![Crawler · Workers](docs/img/dash-workers.png)
 
-Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
-(times are Asia/Singapore).
+Screenshots in this section are from the live run on 11 Dec 2026, last 3 h, in
+OpenObserve's dark theme (times are Asia/Singapore). Tables are shown in the panel's
+full-screen view so that every row is visible.
 
 **Crawler · Overview** (all sites)
 - Health: tile *Healthy workers (now)*, table *Worker health (now)* (health + reason per site), chart *Healthy workers over time*.
@@ -482,6 +488,7 @@ Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
 - *Discovery per site*: new / resurfaced / unknown / future, report latency p50/p90 (min), % with
   publish time. Read: lots of `resurfaced` and few `new` = the homepage rotates
   old stories; that is not discovery.
+- *Where the latency goes, per site* (bars and table) and *Our processing per stage (ms)*: as described in LATENCY.md.
 - *Best source per site (now)*: the source each site counts on, sources active / found, discovery requests.
 - *Budget and health per site*: rpm limit, requests (homepage / feed, sitemap
   / discovery / article / redirect hops), ok % (200 or 304), response time. Sorted by ok %, worst first.
@@ -511,9 +518,11 @@ Shown for chosun.com:
 ![chosun.com: Sources (now)](docs/img/site-chosun-sources.png)
 ![chosun.com: New articles by source kind](docs/img/site-chosun-by-kind.png)
 ![chosun.com: Budget share by source](docs/img/site-chosun-budget-share.png)
-![chosun.com: Discovery latency (min), p50/p90](docs/img/site-chosun-delay.png)
+![chosun.com: Report latency (min), p50/p90](docs/img/site-chosun-delay.png)
 
 **Crawler · Reference**: one table, *Crawler vs Google News*: per site, found %, lead (min, + = we faster), and the counts behind them (Google News articles, matched). Newest snapshot per site, so any time range ≥ 5 min shows it.
+
+![Crawler vs Google News](docs/img/reference-google-news.png)
 
 ## Known limits
 - Zoneless publish times are read in a zone taken from the page, `tz`, the
