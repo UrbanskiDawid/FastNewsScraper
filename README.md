@@ -18,7 +18,7 @@ deploy/deploy.sh                 # copy to the server, build, (re)start: continu
 
 Locally: `go run ./cmd/crawler -sites sites.yaml -data data`. The dashboards are in OpenObserve
 (`127.0.0.1:5080` on the server, through an SSH tunnel): *Crawler · Workers*,
-*Crawler · Overview*, *Crawler · Site*. Every panel is shown in [METRICS.md](METRICS.md#dashboards).
+*Crawler · Overview*, *Crawler · Site*, and *Crawler · Reference* (each site against GDELT and Google News). Every panel is shown in [METRICS.md](METRICS.md#dashboards).
 
 ![Crawler · Workers dashboard: 19 workers, 2,070 new articles, 20,386 requests, discovery delay p50 4 min](docs/img/dash-workers.png)
 *Crawler · Workers on the live run (11 Dec 2026, last 3 h): 19 sites, 2,070 new
@@ -46,8 +46,9 @@ sites.yaml ──(reloaded every 5 s)──► one Worker per site ──► Tra
 | `internal/crawl` | the per-site worker: discovery (`discover.go`), sources and scheduler (`source.go`), the article/not-article Learner (`learn.go`), persisted state (`state.go`) |
 | `internal/fetch` | the only way out to the network: the budget (`budget.go`), redirects one hop at a time, the request log, challenge and rate-limit detection |
 | `internal/page` | parsing: links, feeds and sitemaps, article metadata and dates, main text, URL templates, is-it-an-article |
-| `internal/measure` | the measurement rules shared by the crawler and the dashboards: publish time, article class, coverage |
+| `internal/measure` | the measurement rules shared by the crawler and the dashboards: publish time, article class, late |
 | `cmd/provision` | dashboards as code |
+| `cmd/refwatch`, `internal/refsrc` | evaluation only: compares each site with outside references (GDELT, Google News), never contacts a crawled site |
 
 **One worker per site, one request at a time.** A site's budget is a few
 requests a minute, so concurrency within a site buys nothing. What matters is
@@ -143,25 +144,20 @@ then 1 min on the second strike, and resumed on the first good answer.*
 |---|---|---|
 | how fast? | **report latency** = reported − published (article fetched and delivered), for articles published after the run started (p50/p90 per site); its discovery part **delay** = discovered − published, and **queue wait** = reported − discovered | `report_delay_s`, `delay_s`, `queue_wait_s`, dashboards; every part of it (site lag, poll gap, queue, budget wait, fetch, processing) in [LATENCY.md](LATENCY.md) |
 | how fast *could* it be? | each new article's delay split into **poll gap** (time since the finding source's previous answer: the most our polling added) and **site lag** (the rest: the least the site took to list it). Poll gap ≈ delay: budget-bound; site lag ≫ poll gap: the source is slow, find a faster one | `poll_gap_s`, `site_lag_s`; `home_poll_interval_s`, sources `budget_share_pct` |
-| how complete? | **coverage** by capture–recapture between the two sources sharing the most new articles; **late %** (found > 30 min after publication); **single-source %** | `coverage_pct`, `late`, *Coverage per site* |
+| how complete? | **late %** (found > 30 min after publication); for coverage, see the reference row below | `late` (`crawler_articles`) |
+| against an outside reference? | per site, our new articles vs what **GDELT** and **Google News** list: both / only ours / only the reference (missed), % of the reference we found, and on shared articles who had it first (lead) | `crawler_ref_compare`, *Crawler · Reference* |
 | does it only count new articles? | each article is classed `new` / `resurfaced` / `startup` / `future` / `unknown` from a publish time resolved from JSON-LD, meta, `<time>`, URL and text, with the time zone inferred from the page, locale or TLD | `class`, `published_source`, `published_zone` |
 | within budget? | every request logged with its grant time | `requests.jsonl`, `crawler_requests` |
 
 The delay depends on the publish time the site itself writes, which can be
 wrong. `future` catches times in the future (a time-zone bug or a scheduled
 post) and keeps them out of the delay figures. `published_zone` shows which
-zone guess was used. Coverage is an **upper bound**: a homepage and a feed of
-the same site are not independent samples. Both are explained in METRICS.md.
+zone guess was used. Both are explained in METRICS.md.
 
 ![Discovery per site: new articles and delay p50/p90 per site](docs/img/overview-discovery.png)
 *Discovery per site over 3 h: new articles and their delay. Delay p50 is
 1–6 min on most sites; zaobao.com.sg (2 rpm, behind a WAF) is the slow one. Nearly
 every article has a publish time, so the delay can be measured.*
-
-![Coverage per site: capture-recapture estimate, single-source % and late %](docs/img/overview-coverage.png)
-*Coverage per site: the capture–recapture estimate is 96–100 % wherever two
-sources overlap enough to measure it (an upper bound, see above); late % shows
-the articles found more than 30 min after publication.*
 
 ## Visibility
 
@@ -169,7 +165,7 @@ the articles found more than 30 min after publication.*
   - health: ok / starting / unhealthy, with the reason (challenged, homepage
     status, no article links, no new articles for N min)
   - budget utilisation, queue and backlog
-  - best source, coverage
+  - best source
 - **Per source:** state, first share, lead and lag, firsts and seconds, new per
   hour, budget share, 304 %. *Best source changed* is logged. This is the
   visible "moved to the faster source" event.
@@ -250,8 +246,6 @@ State comes only from the run's own requests, as the rules require.
   against the budget.
 - **Learn per-hour rates** (time of day), and expire old URLs from the state
   files.
-- **Ground truth for coverage:** a slow, exhaustive sitemap sweep as a third
-  capture.
 
 ## From 20 sites to 100,000
 

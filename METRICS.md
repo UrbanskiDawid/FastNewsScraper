@@ -115,10 +115,6 @@ State that individual requests and articles cannot show.
 | `sources_active`, `sources_total` | int | sources the worker polls by score / has found (dropped ones are only re-checked now and then) |
 | `best_source`, `best_source_kind` | string | the source it counts on now: highest `rate_per_h × first_share` among those polled ≥ 3 times; empty while learning |
 | `discover_probes` | int | requests spent probing candidate sources since the start |
-| `coverage_pct` | float | new articles seen ÷ capture–recapture estimate of articles published × 100 (see *Coverage*); absent until two sources share 5 new articles |
-| `coverage_seen`, `coverage_est_total`, `coverage_overlap` | int, float, int | the estimate's inputs: articles seen, estimated total, shown by both sources |
-| `coverage_pair` | string | the two sources compared (`kind url × kind url`) |
-| `single_source_pct` | float | new articles only one source showed |
 
 ### `crawler_source_stats` — one snapshot per source every 30 s (`sources.jsonl`)
 What the worker has learned about each of a site's sources: the numbers its
@@ -150,6 +146,31 @@ slower source's poll interval: a homepage polled every 5 min trails a feed
 polled every 15 s by up to 5 min even if the site updates both at once. That
 is the point: they measure how much later *we* would see an article through
 that source at the polls the budget allows.
+
+### `crawler_ref_compare` — one row per article and reference (`data/ref/compare.jsonl`)
+Written by **refwatch** (see *Reference comparison* below), 3 h after either
+side first had the article. Event time = that first sighting.
+
+| field | type | meaning |
+|---|---|---|
+| `time` | time | first sighting by either side (our discovery or the reference's seen time) |
+| `site`, `ref` | string | the site; the reference: `gdelt` or `gnews` |
+| `side` | string | `both`; `ours_only` (a new article of ours the reference never listed within 3 h); `ref_only` (the reference listed it and we did not report it within 3 h: a miss) |
+| `title`, `our_url`, `ref_url` | string | `ref_url` is the publisher URL for GDELT, a Google redirect for Google News |
+| `our_class`, `our_new` | string, bool | our class when we have the article. Only `new` counts as ours; a reference article matching an older one of ours (`resurfaced`, `startup`) is still `both` |
+| `match_by` | string | `url` (`page.Key` of our URL or same-site canonical) or `title` (normalised, see below) |
+| `published_at` | time | ours when we have the article, else the reference's (Google News `pubDate`); absent for a GDELT-only article |
+| `our_discovered_at`, `our_reported_at`, `ref_seen_at` | time | |
+| `lead_s` | float | `ref_seen_at − our_reported_at`, `both` only: **positive = we delivered it first** |
+| `outcome` | string | `we_first` / `tie` / `ref_first` (a lead within ± `ref_resolution_s` is a tie); `unknown` when the reference listed it on a baseline poll |
+| `ref_resolution_s` | float | how precise `ref_seen_at` is: GDELT 900 (15-min batches), Google News one poll interval (300) |
+| `our_latency_s`, `ref_latency_s` | float | publish → our report, publish → the reference had it |
+| `finalised_at` | time | when refwatch judged it |
+
+`crawler_reference` (`data/ref/<ref>.jsonl`): every item a reference listed,
+once (`ref`, `site`, `url`, `title`, `seen_at`, `published_at`, `by_url`,
+`baseline`). `crawler_ref_polls` (`data/ref/polls.jsonl`): every poll (`site`,
+`ref`, `items`, `fresh`, `capped`, `ms`, `error`). `refwatch_logs`: refwatch's log.
 
 ### `crawler_logs` — every log line
 `level`, `msg` and one field per log attribute (`site`, `err`, `status`, `url`, …).
@@ -341,28 +362,65 @@ How to read it, per site (*Report latency per site*, p50 of each):
   discoveries; the discovery time is unaffected, only the parsed fields arrive
   later.
 
-### Coverage (`internal/measure/coverage.go`)
-How many of a site's new articles do we find at all? Nothing tells us how many
-a site published, so two independent signals are used:
+### Coverage
+How many of a site's new articles do we find at all? Two signals:
 
-1. **Capture–recapture** (`coverage_pct`). Two sources A and B that each show
-   some of the site's new articles are two "catches" of the same population.
-   If A showed n_A, B showed n_B and m were the same articles, the population is
-   about (n_A+1)(n_B+1)/(m+1) − 1 (Chapman's estimator). Coverage = articles any
-   source showed ÷ that estimate. Only articles first seen after **both**
-   sources' baselines count; the pair used is the one with the largest overlap;
-   with fewer than 5 shared articles there is no estimate. The estimator
-   assumes the two sources pick articles independently. A homepage and a feed
-   of one site both favour the main stories, which inflates m and lowers the
-   estimate, so **coverage is an upper bound**. A sitemap that lists every
-   article is the best partner and makes it nearly exact.
+1. **Against an outside reference** (GDELT, Google News): see *Reference
+   comparison* below. This is the coverage measure.
 2. **Late finds** (`late`, *late %*). A new article found more than 30 min after
-   its publish time was either shown late by every source we watch or missed
-   on the one that showed it. This needs no independence assumption but
-   depends on the page's publish time being right.
+   its publish time (`measure.LateAfter`) was either shown late by every
+   source we watch or missed on the one that showed it. It depends on the
+   page's publish time being right.
 
-`single_source_pct` shows how fragile discovery is: an article only one source
-shows is lost if that source is not polled while it is up.
+### Reference comparison (`cmd/refwatch`, `internal/refsrc`)
+Everything above measures the crawler against itself and the site's own
+timestamps. **refwatch**
+compares it with outside lists of each site's articles, which do not depend
+on our sources:
+
+| reference | query | seen time | matched by |
+|---|---|---|---|
+| `gdelt`: GDELT DOC 2.0 API | `domain:<site>`, last 45 min, newest 250, each site every 15 min | GDELT's `seendate` (its 15-min batch) | URL |
+| `gnews`: Google News RSS search | `site:<site> when:1h` in the site's edition (`zh-TW` for udn, …), each site every 5 min | the first poll that listed it | title |
+
+Rules:
+- **It never touches a crawled site.** Its HTTP client only lets requests
+  through to `api.gdeltproject.org` and `news.google.com` (a test checks every
+  site in sites.yaml is refused), so no site's budget is spent. It reads
+  `articles.jsonl` and writes only `data/ref/`. Nothing goes back to the
+  crawler: what the crawler knows still comes only from its own requests.
+- **Settle window: 3 h.** An article is judged once, 3 h after either side
+  first had it, for each reference. A side that lists it later than that
+  counts as not having it, and the article is not counted again.
+- **Only the run counts.** Our side: `new` articles. The reference's side:
+  items published (or, for GDELT, seen) after the run start. Our articles
+  found before the reference first polled the site (minus its lookback) are
+  not held against it.
+- **Matching:** by URL (`page.Key`, our URL or same-site canonical), else by
+  title. Titles are normalised: NFKC, lower case, letters and digits only. They
+  are tried both whole and without a trailing site-name segment (` - BBC News`,
+  ` | 聯合新聞網`, `_新浪网`), with at least 8 characters left. Google News
+  answers are cleaned first: other sites, the ` - Publisher` suffix, and
+  titles repeated within one answer (sina's comment pages, all `新浪跟帖_新浪网`)
+  are dropped.
+- **Baseline:** Google News items on a site's first poll (or the first after
+  a gap of 2 intervals) were listed at an unknown time. They count for volume
+  (both / only one side) but get `outcome: unknown` and no lead.
+
+How to read it:
+- **% of reference we found** = both ÷ reference articles. It is our coverage
+  against an outside list. Always read it next to the reference count:
+  GDELT covers some sites thinly (the Chinese and Korean ones), and a reference
+  listing 5 articles proves little.
+- **Only ours** high = the reference is incomplete for that site, not that we
+  are wrong. **Only reference** = candidate misses: open a few. Some are pages
+  that are not articles (live pages, galleries), which we correctly skip.
+- **Lead** compares our *report* time with the reference's seen time. GDELT
+  rounds to 15 min, so only leads beyond ±15 min say who was first. Google
+  News is precise to one poll (5 min).
+- **Capped answers** (`crawler_ref_polls.capped`): Google News returns at most
+  100 items and GDELT 250. On busy sites (sina, udn) the reference count is
+  then a lower bound.
 
 ### Metadata coverage
 Share of fetched articles with a publish time (`has_published`), a canonical URL,
@@ -443,8 +501,6 @@ Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
   publish time. Read: lots of `resurfaced` and few `new` = the homepage rotates
   old stories; that is not discovery.
 - *Best source per site (now)*: the source each site counts on, sources active / found, discovery requests.
-- *Coverage per site (now)*: coverage % (capture–recapture) with seen / estimated and the sources compared,
-  single-source %, late %, text %. Sorted by coverage, lowest first.
 - *Budget and health per site*: rpm limit, requests (homepage / feed, sitemap
   / discovery / article / redirect hops), ok % (200 or 304), response time. Sorted by ok %, worst first.
 - *New articles per site* over time; *Budget utilisation %*; *Requests per
@@ -452,7 +508,6 @@ Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
 
 ![Discovery per site](docs/img/overview-discovery.png)
 ![Best source per site (now)](docs/img/overview-best-source.png)
-![Coverage per site (now)](docs/img/overview-coverage.png)
 ![Budget and health per site](docs/img/overview-budget.png)
 ![Healthy workers over time](docs/img/overview-health-over-time.png)
 
@@ -476,15 +531,22 @@ Shown for chosun.com:
 ![chosun.com: Budget share by source](docs/img/site-chosun-budget-share.png)
 ![chosun.com: Discovery latency (min), p50/p90](docs/img/site-chosun-delay.png)
 
+**Crawler · Reference** (pick the site and the reference at the top; default range 24 h)
+- Tiles: our new articles · reference articles · both · only ours · only reference (missed) · % of reference we found · we were first % · lead p50 (min).
+- Speed on the same articles: our latency p50 vs the reference's latency p50 (publish → report / seen), and both per hour.
+- *Articles per hour: ours vs reference* (ours, reference, both) · *Who was first*: reference first / tie / we first < 1 h / we first > 1 h / unknown.
+- Tables: *Missed: only the reference has it*, *Only ours*, *Shared articles* (lead, outcome, how matched).
+- Bottom: *All sites vs reference* (one row per site, lowest % found first) and *Reference polls per site* (failed and capped polls: how far to trust the reference there).
+- Rows appear 3 h after the article (settle window), so the newest 3 h are always empty.
+
 ## Known limits
 - Zoneless publish times are read in a zone taken from the page, `tz`, the
   locale or the TLD (one zone per country); a wrong guess shifts that site's
   delays by the zone difference. Check `published_zone` when a site's delays look off.
 - Discovery is measured on fetched articles. Links discovered but not fetched yet
   (`queue_len`) or never fetched (shutdown) are not in `crawler_articles`.
-- Coverage is an estimate with an upper-bound bias (see *Coverage*). Articles
-  that **no** source we watch ever shows are invisible to capture–recapture
-  between those sources; late % partly covers them.
+- Coverage is only as good as the reference: an article that neither we nor
+  GDELT nor Google News list is invisible; late % partly covers it.
 - State files grow with the URLs seen (every source's known links); nothing
   is expired yet. Expect a few MB per busy site per day.
 - A link that appears on a source *during* its baseline fetch, and on no other

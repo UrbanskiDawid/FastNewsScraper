@@ -149,15 +149,6 @@ type SiteStats struct {
 	BestSource        string  `json:"best_source"`      // the source that shows articles first most often (empty until known)
 	BestSourceKind    string  `json:"best_source_kind"` // its kind
 	DiscoverProbes    int     `json:"discover_probes"`  // requests spent probing candidate sources
-	// Coverage (measure.EstimateCoverage): capture–recapture between the
-	// two sources that share the most new articles. Absent until they
-	// share measure.MinOverlap.
-	CoveragePct     *float64 `json:"coverage_pct,omitempty"`       // seen ÷ estimated total × 100
-	CoverageSeen    int      `json:"coverage_seen,omitempty"`      // new articles seen since both sources' baselines
-	CoverageTotal   float64  `json:"coverage_est_total,omitempty"` // estimated new articles published since then
-	CoverageOverlap int      `json:"coverage_overlap,omitempty"`   // shown by both sources
-	CoveragePair    string   `json:"coverage_pair,omitempty"`      // "kind url × kind url"
-	SingleSourcePct float64  `json:"single_source_pct"`            // new articles only one source showed
 }
 
 type pending struct {
@@ -886,7 +877,6 @@ func (w *Worker) maybeStats() {
 		}
 	}
 	w.sourceStats(now, best)
-	w.coverage(&s)
 	allowed := float64(s.RPMLimit)
 	if s.Phase == "setup" {
 		allowed = 60
@@ -895,27 +885,6 @@ func (w *Worker) maybeStats() {
 		s.BudgetUtilPct = 100 * float64(s.RequestsLastMin) / allowed
 	}
 	w.cfg.Stats(s)
-}
-
-// coverage fills in the coverage estimate (measure.EstimateCoverage) from
-// which sources showed each new article.
-func (w *Worker) coverage(s *SiteStats) {
-	srcs := make([]measure.CaptureSource, len(w.srcs))
-	for i, src := range w.srcs {
-		srcs[i] = measure.CaptureSource{Name: src.Kind + " " + src.URL, Since: src.BaselinedAt}
-	}
-	var caps []measure.Capture
-	for k, sg := range w.seen {
-		if sg.counted {
-			caps = append(caps, measure.Capture{At: sg.at, Shown: w.knownMask(k)})
-		}
-	}
-	s.SingleSourcePct = 100 * measure.SingleSourceShare(caps)
-	if est, ok := measure.EstimateCoverage(srcs, caps); ok {
-		s.CoveragePct = &est.Pct
-		s.CoverageSeen, s.CoverageTotal, s.CoverageOverlap = est.Seen, est.Total, est.M
-		s.CoveragePair = est.A + " × " + est.B
-	}
 }
 
 // homeCandidates are the addresses tried, in order, until one answers. Some

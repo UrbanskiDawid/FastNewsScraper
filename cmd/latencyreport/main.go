@@ -171,12 +171,12 @@ func report(w io.Writer, sites []*site, detail bool) {
 	}
 	for _, s := range sites {
 		fmt.Fprintf(w, "\n## %s\n\n%d new articles split (%d older ones without the stage fields).\n\n", s.name, len(s.totals), s.old)
-		fmt.Fprintln(w, "| part | p50 s | p90 s | avg s | % of latency | what lowers it |")
+		fmt.Fprintln(w, "| part | p50 s | p90 s | avg s | % of latency | what it is |")
 		fmt.Fprintln(w, "|---|---|---|---|---|---|")
 		tot := mean(s.totals)
 		for i, n := range measure.PartNames {
 			p := s.parts[i]
-			fmt.Fprintf(w, "| %s | %.1f | %.1f | %.1f | %.0f | %s |\n", n, pct(p, 0.5), pct(p, 0.9), mean(p), share(mean(p), tot), measure.Advice[n])
+			fmt.Fprintf(w, "| %s | %.1f | %.1f | %.1f | %.0f | %s |\n", n, pct(p, 0.5), pct(p, 0.9), mean(p), share(mean(p), tot), measure.Meaning[n])
 		}
 		fmt.Fprintln(w, "\nOur processing per fetched new article (ms):")
 		fmt.Fprintln(w)

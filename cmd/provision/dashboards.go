@@ -85,21 +85,6 @@ FROM "crawler_site_stats" s JOIN lt ON s.site = lt.site AND s._timestamp = lt.ts
 		[]string{"sources active", "sources found", "discovery requests"}))
 	l.row()
 
-	b.add(l.next(gridCols, 14), table("Coverage per site (now)",
-		"How much of what each site publishes we find. coverage %: new articles seen ÷ capture–recapture estimate of articles published, from the two sources that share the most new articles (an upper bound: those sources are not independent; empty until they share 5). single-source %: new articles only one source showed. late %: new articles found more than 30 min after publication. text %: fetched article pages with main text. See METRICS.md → Coverage.",
-		`WITH lt AS (SELECT site, max(_timestamp) AS ts FROM "crawler_site_stats" GROUP BY site),
-a AS (SELECT site, round(100.0 * sum(CASE WHEN late THEN 1 ELSE 0 END) / nullif(sum(CASE WHEN class = 'new' THEN 1 ELSE 0 END), 0), 0) AS late_pct,
-  round(100.0 * sum(CASE WHEN has_text THEN 1 ELSE 0 END) / nullif(sum(CASE WHEN status = 200 THEN 1 ELSE 0 END), 0), 0) AS text_pct
-  FROM "crawler_articles" GROUP BY site)
-SELECT s.site AS x_axis_1, coalesce(s.coverage_pair, '(not enough overlap yet)') AS x_axis_2,
-  round(s.coverage_pct, 0) AS y_axis_1, s.coverage_seen AS y_axis_2, round(s.coverage_est_total, 0) AS y_axis_3,
-  round(s.single_source_pct, 0) AS y_axis_4, a.late_pct AS y_axis_5, a.text_pct AS y_axis_6
-FROM "crawler_site_stats" s JOIN lt ON s.site = lt.site AND s._timestamp = lt.ts LEFT JOIN a ON a.site = s.site
-ORDER BY y_axis_1`,
-		[]string{"site", "sources compared"},
-		[]string{"coverage %", "seen", "estimated", "single-source %", "late %", "text %"}))
-	l.row()
-
 	b.add(l.next(gridCols, 14), table("Budget and health per site",
 		"Requests by kind, success rate and HTTP response time. Budget utilisation over time is in the chart below.",
 		`SELECT site AS x_axis_1,

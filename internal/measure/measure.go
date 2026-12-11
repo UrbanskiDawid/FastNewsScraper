@@ -434,3 +434,8 @@ func Classify(p Published, discovered, runStart time.Time) (class string, delay 
 
 // URLDated reports whether an article URL carries its publish day.
 func URLDated(rawURL string) bool { return len(urlDates(rawURL)) > 0 }
+
+// LateAfter: a new article found more than this after its publish time is
+// late (Record.Late): every source we watch showed it late, or the one that
+// showed it was missed while it was up.
+const LateAfter = 30 * time.Minute
