@@ -140,6 +140,12 @@ visible "switched to the faster source" event. `new article` lines carry `source
 
 Health changes are logged as `worker starting` (INFO, page ok but nothing new yet), `worker healthy` (INFO) and `worker unhealthy` (WARN, with `reason`).
 
+![Log: source found events](docs/img/logs-sources-found.png)
+*`source found`: the sources each worker found on its own (kind, how, items on the first read).*
+
+![Log: new article events](docs/img/logs-new-articles.png)
+*`new article`: one line per discovery, with `source_url` = the source that showed it first.*
+
 Backoff: a response is a **challenge** when it is 429 or 503, carries
 `cf-mitigated: challenge` or `x-amzn-waf-action`, or is a 202/403 that is a
 challenge page (AWS WAF / Cloudflare / captcha markers) or comes from the
@@ -149,6 +155,9 @@ consecutive challenge up to 15 min (a longer `Retry-After` is honoured, up to
 `why`, `strikes`, `for`) and `challenge cleared` (INFO). An article that hits a
 challenge twice is skipped. Per-site `crawl_delay` (sites.yaml, seconds) is a
 minimum gap between requests in every phase, setup included.
+
+![Log: challenged, backing off and challenge cleared](docs/img/logs-backoff.png)
+*Challenges over 24 h: each one cools the site off (30 s, then 1 min on the second strike) and the first 200 clears it.*
 
 "No articles" alarms (`level=ERROR`), both meaning a site is being missed:
 - `no article links on homepage`: a 200 homepage had no link that looks like an article
@@ -347,6 +356,11 @@ last 3 hours; refresh every 60 s.
   startup (not new).
 - *Articles reported, by class* (10-min buckets) · *Requests sent per minute*.
 
+![Crawler · Workers](docs/img/dash-workers.png)
+
+Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
+(times are Asia/Singapore).
+
 **Crawler · Overview** (all sites)
 - Health: tile *Healthy workers (now)*, table *Worker health (now)* (health + reason per site), chart *Healthy workers over time*.
 - Tiles: new articles · delay p50 · requests · non-200 %.
@@ -361,6 +375,12 @@ last 3 hours; refresh every 60 s.
 - *New articles per site* over time; *Budget utilisation %*; *Requests per
   minute*; *Non-200 responses* per site.
 
+![Discovery per site](docs/img/overview-discovery.png)
+![Best source per site (now)](docs/img/overview-best-source.png)
+![Coverage per site (now)](docs/img/overview-coverage.png)
+![Budget and health per site](docs/img/overview-budget.png)
+![Healthy workers over time](docs/img/overview-health-over-time.png)
+
 **Crawler · Site** (pick the site at the top)
 - Health: *Health (now)* (OK / STARTING / UNHEALTHY / STOPPED + reason), *Healthy (1 = ok)* per minute; health changes are listed in *Warnings, errors and health changes*.
 - *Sources (now)*: every source with kind, state, how it was found, first share, lead, lag,
@@ -371,6 +391,13 @@ last 3 hours; refresh every 60 s.
 - *Articles by class*, *Discovery delay* p50/p90.
 - *Article backlog*, *Homepage poll interval*, *Budget utilisation %*.
 - *Latest new articles* (with delay) and *Warnings and errors*.
+
+Shown for chosun.com:
+
+![chosun.com: Sources (now)](docs/img/site-chosun-sources.png)
+![chosun.com: New articles by source kind](docs/img/site-chosun-by-kind.png)
+![chosun.com: Budget share by source](docs/img/site-chosun-budget-share.png)
+![chosun.com: Discovery delay p50/p90](docs/img/site-chosun-delay.png)
 
 ## Known limits
 - Zoneless publish times are read in a zone taken from the page, `tz`, the

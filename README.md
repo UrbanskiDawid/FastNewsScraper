@@ -18,7 +18,13 @@ deploy/deploy.sh                 # copy to the server, build, (re)start: continu
 
 Locally: `go run ./cmd/crawler -sites sites.yaml -data data`. The dashboards are in OpenObserve
 (`127.0.0.1:5080` on the server, through an SSH tunnel): *Crawler · Workers*,
-*Crawler · Overview*, *Crawler · Site*.
+*Crawler · Overview*, *Crawler · Site*. Every panel is shown in [METRICS.md](METRICS.md#dashboards).
+
+![Crawler · Workers dashboard: 19 workers, 2,070 new articles, 20,386 requests, discovery delay p50 4 min](docs/img/dash-workers.png)
+*Crawler · Workers on the live run (11 Dec 2026, last 3 h): 19 sites, 2,070 new
+articles, discovery delay p50 of 4 min, and every site at 99–100 % of its request
+budget. UNHEALTHY rows name the failed check (here: no new article within the
+expected gap).*
 
 ## Architecture
 
@@ -77,6 +83,18 @@ watcher starts a worker for it. Everything else is automatic:
 Removing a site stops its worker. Changing `rpm` or `crawl_delay` applies in
 place.
 
+![Log: source found events with site, kind, origin, items and URL](docs/img/logs-sources-found.png)
+*Sources the crawler found by itself in its first minutes, from nothing but the
+domain: feeds from feed directories, sitemaps from `robots.txt` and sitemap
+indexes (`crawler_logs`, `msg = 'source found'`).*
+
+![chosun.com sources: the news sitemap is BEST with 1,121 first finds and 65 % of the budget](docs/img/site-chosun-sources.png)
+*What it learned on chosun.com: the news sitemap shows new articles first (1,121
+first finds against 18 for the homepage), so the scheduler gives it 65 % of the
+budget. The homepage and category sitemaps keep only exploration polls.*
+
+![chosun.com: budget share by source over 3 hours](docs/img/site-chosun-budget-share.png)
+
 ## Using the budget
 
 - **Hard limit, enforced in one place.** Every round trip, including redirect
@@ -105,6 +123,16 @@ place.
 - **Proof:** `requests.jsonl` (and the `crawler_requests` stream) logs every
   request with its grant time, so spacing and the 60 s window can be re-checked.
 
+![Budget and health per site: requests equal rpm × 180 min, ok % 99–100](docs/img/overview-budget.png)
+*Over 3 h every site sent exactly its allowance (3 rpm → 540 requests, 10 rpm →
+1,799, 30 rpm → 5,386) and nothing more, with 99–100 % of answers OK. The
+columns show where the budget went: homepage, feeds and sitemaps, discovery,
+article fetches.*
+
+![Log: challenged, backing off and challenge cleared events](docs/img/logs-backoff.png)
+*Backoff in practice: cnnbrasil.com.br answered 403, the site cooled off for 30 s,
+then 1 min on the second strike, and resumed on the first good answer.*
+
 ## Measuring itself
 
 | question | measure | where |
@@ -121,6 +149,16 @@ post) and keeps them out of the delay figures. `published_zone` shows which
 zone guess was used. Coverage is an **upper bound**: a homepage and a feed of
 the same site are not independent samples. Both are explained in METRICS.md.
 
+![Discovery per site: new articles and delay p50/p90 per site](docs/img/overview-discovery.png)
+*Discovery per site over 3 h: new articles and their delay. Delay p50 is
+1–6 min on most sites; zaobao.com.sg (2 rpm, behind a WAF) is the slow one. Nearly
+every article has a publish time, so the delay can be measured.*
+
+![Coverage per site: capture-recapture estimate, single-source % and late %](docs/img/overview-coverage.png)
+*Coverage per site: the capture–recapture estimate is 96–100 % wherever two
+sources overlap enough to measure it (an upper bound, see above); late % shows
+the articles found more than 30 min after publication.*
+
 ## Visibility
 
 - **Per site, every 30 s:**
@@ -136,6 +174,10 @@ the same site are not independent samples. Both are explained in METRICS.md.
   - no article links on a 200 homepage
   - no new article for 3× the expected gap at the site's p10 volume
   - no publish time on an article
+
+![Log: live new article events with site, source and URL](docs/img/logs-new-articles.png)
+*The live feed: one `new article` line per discovery, with the site, the source
+that showed it first and the URL (last 15 min).*
 
 ## A continuous run
 
