@@ -40,6 +40,7 @@ const (
 	maxFeeds        = 5  // of those, feeds: a site's feed directory must not fill every slot before its news sitemap is probed (youm7)
 	maxChildren     = 3  // sitemaps taken from one index
 	maxIndexReads   = 3  // sitemap indexes re-read in a later round
+	hostsPerRound   = 3  // other hosts of the site whose sources a round looks for
 	freshFor        = 48 * time.Hour
 )
 
@@ -54,8 +55,9 @@ const (
 
 // sitemapPrio puts news sitemaps first: bbc's robots.txt lists 30 sitemaps
 // in alphabetical order, its news one past the first round's probe cap.
+// "today" names the same kind (timesofindia /sitemap/today).
 func sitemapPrio(u string) int {
-	if strings.Contains(strings.ToLower(u), "news") {
+	if l := strings.ToLower(u); strings.Contains(l, "news") || strings.Contains(l, "today") {
 		return prioNews
 	}
 	return prioSitemap
@@ -167,6 +169,63 @@ func (w *Worker) fromHomepage(resp *fetch.Response) {
 	for _, p := range guessPaths {
 		d.add(candidate{url: root + p, kind: candGuess, origin: "guess", prio: prioGuess})
 	}
+	// Other hosts of the site: a share of the news often lives there, with
+	// its own robots.txt and feeds (timesofindia.indiatimes.com, biz.chosun.com,
+	// money.udn.com, jogja.antaranews.com). A few untried ones a round, most
+	// linked first, so every host the homepage links is looked at in time.
+	n := 0
+	for _, h := range w.otherHosts(base.Host, resp) {
+		r := "https://" + h + "/robots.txt"
+		if n >= hostsPerRound || d.tried[page.Key(r)] {
+			continue
+		}
+		n++
+		d.add(candidate{url: r, kind: candRobots, origin: originHost, prio: prioSitemap})
+		for _, p := range guessPaths {
+			d.add(candidate{url: "https://" + h + p, kind: candGuess, origin: originHost, prio: prioGuess})
+		}
+	}
+}
+
+// originHost marks candidates on another host of the site.
+const originHost = "subdomain"
+
+// otherHosts lists the site's hosts other than home that the homepage
+// links to, those with the most article links first, then the most links.
+func (w *Worker) otherHosts(home string, resp *fetch.Response) []string {
+	type count struct{ articles, links int }
+	counts := map[string]*count{}
+	for _, raw := range page.Links(resp.FinalURL, resp.Body, resp.Header.Get("Content-Type")) {
+		u, err := url.Parse(raw)
+		if err != nil || !page.SameSite(u, w.site.Domain) || strings.EqualFold(u.Host, home) {
+			continue
+		}
+		h := strings.ToLower(u.Host)
+		c := counts[h]
+		if c == nil {
+			c = &count{}
+			counts[h] = c
+		}
+		c.links++
+		if page.LooksLikeArticle(u) {
+			c.articles++
+		}
+	}
+	hosts := make([]string, 0, len(counts))
+	for h := range counts {
+		hosts = append(hosts, h)
+	}
+	sort.Slice(hosts, func(i, j int) bool {
+		a, b := counts[hosts[i]], counts[hosts[j]]
+		if a.articles != b.articles {
+			return a.articles > b.articles
+		}
+		if a.links != b.links {
+			return a.links > b.links
+		}
+		return hosts[i] < hosts[j]
+	})
+	return hosts
 }
 
 func (w *Worker) onSite(raw string) bool {
@@ -247,7 +306,8 @@ func (w *Worker) probe(ctx context.Context, c candidate) {
 		return
 	}
 	if c.kind == candRobots {
-		w.handleRobots(resp.Body)
+		// Only the site's own robots.txt sets the Crawl-delay.
+		w.handleRobots(resp.Body, c.origin != originHost)
 		return
 	}
 	doc := page.ParseXML(resp.FinalURL, resp.Body)
@@ -266,9 +326,10 @@ func (w *Worker) probe(ctx context.Context, c candidate) {
 		}
 		w.tryXML(kind, c, resp, now)
 	default:
-		// An HTML page found as a feed link is often a page listing the
-		// site's feeds (antaranews.com/rss, hurriyet.com.tr/rss).
-		if c.kind == candFeed {
+		// An HTML page found as a feed link or at a guessed path is often a
+		// page listing the site's feeds (antaranews.com/rss,
+		// jogja.antaranews.com/rss, hurriyet.com.tr/rss).
+		if c.kind == candFeed || c.kind == candGuess {
 			head, anchors := page.FeedLinks(resp.FinalURL, resp.Body, resp.Header.Get("Content-Type"))
 			for _, u := range append(head, anchors...) {
 				if w.onSite(u) && u != c.url {

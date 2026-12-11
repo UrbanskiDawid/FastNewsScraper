@@ -79,15 +79,15 @@ func TestRobotsMissingMeansNoDelay(t *testing.T) {
 func TestRobotsDelayUpdatedAndCapped(t *testing.T) {
 	captureLog(t)
 	w := discWorker(xmlSite{})
-	w.handleRobots([]byte("User-agent: *\nCrawl-delay: 5\n"))
+	w.handleRobots([]byte("User-agent: *\nCrawl-delay: 5\n"), true)
 	if w.budget.CrawlDelay() != 5*time.Second {
 		t.Fatalf("delay %v, want 5s", w.budget.CrawlDelay())
 	}
-	w.handleRobots([]byte("User-agent: *\nCrawl-delay: 99999\n"))
+	w.handleRobots([]byte("User-agent: *\nCrawl-delay: 99999\n"), true)
 	if w.budget.CrawlDelay() != 600*time.Second {
 		t.Fatalf("delay %v, want capped at 600s", w.budget.CrawlDelay())
 	}
-	w.handleRobots([]byte("User-agent: *\n"))
+	w.handleRobots([]byte("User-agent: *\n"), true)
 	if w.budget.CrawlDelay() != 0 {
 		t.Fatalf("delay %v, want 0 once robots.txt drops it", w.budget.CrawlDelay())
 	}

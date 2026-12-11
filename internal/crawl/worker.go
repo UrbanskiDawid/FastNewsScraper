@@ -22,12 +22,18 @@ import (
 
 // Record is one emitted article (stream crawler_articles, see METRICS.md).
 type Record struct {
-	Site         string    `json:"site"`
-	URL          string    `json:"url"`
-	Source       string    `json:"source"`      // the source (page, feed, sitemap) the link was first found on
-	SourceKind   string    `json:"source_kind"` // its kind: home, feed or sitemap
-	SeenBy       int       `json:"seen_by"`     // how many sources had shown the link by the time it was fetched
-	Baseline     bool      `json:"baseline"`    // on the first poll: existed before the run; reported (class startup), does not count
+	Site       string `json:"site"`
+	URL        string `json:"url"`
+	Source     string `json:"source"`      // the source (page, feed, sitemap) the link was first found on
+	SourceKind string `json:"source_kind"` // its kind: home, feed or sitemap
+	// SourceTitle is the title that source gave the link (link text, feed
+	// title, sitemap news:title); Headline is the page's first <h1>. Pages
+	// often edit <title> after publishing while these keep the headline
+	// others (Google News) show (udn, bbc).
+	SourceTitle  string    `json:"source_title,omitempty"`
+	Headline     string    `json:"headline,omitempty"`
+	SeenBy       int       `json:"seen_by"`  // how many sources had shown the link by the time it was fetched
+	Baseline     bool      `json:"baseline"` // on the first poll: existed before the run; reported (class startup), does not count
 	DiscoveredAt time.Time `json:"discovered_at"`
 	FetchedAt    time.Time `json:"fetched_at,omitzero"`
 	Status       int       `json:"status,omitempty"`
@@ -549,7 +555,7 @@ func (w *Worker) checkStale(now time.Time) {
 
 func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 	dequeued := time.Now()
-	r := Record{Site: w.site.Domain, URL: p.url, Source: p.source, SourceKind: p.sourceKind,
+	r := Record{Site: w.site.Domain, URL: p.url, Source: p.source, SourceKind: p.sourceKind, SourceTitle: p.anchor,
 		Baseline: p.baseline, DiscoveredAt: p.discoveredAt, SourcePrevSeen: p.prevSeen,
 		DequeuedAt: dequeued, Attempts: p.challenged + 1, SourceFirstRead: p.firstRead}
 	if sg := w.seen[page.Key(p.url)]; sg != nil {
@@ -565,7 +571,15 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 	}
 	resp, err := w.cfg.Transport.Get(fetch.WithKind(ctx, "article"), p.url)
 	if ctx.Err() != nil {
-		return // shutting down
+		// Shutting down: put it back, so the state saved on the way out
+		// keeps it (seen already marks it known: dropped here, it is never
+		// fetched by the next process).
+		if p.baseline {
+			w.backlog = append(w.backlog, p)
+		} else {
+			w.queue = append(w.queue, p)
+		}
+		return
 	}
 	if why, challenged := w.observe(resp, err, false, time.Now()); challenged {
 		w.updateHealth(time.Now()) // a challenged article fetch puts the whole site on hold
@@ -588,6 +602,7 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 		if resp.Status == 200 {
 			var pt page.Timing
 			r.Article, pt = page.ParseArticleTimed(resp.Body, resp.Header.Get("Content-Type"))
+			r.Headline = r.Article.H1
 			t.parse, t.text = &pt.ParseMS, &pt.TextMS
 			r.Template = page.Template(p.url)
 			start := time.Now()

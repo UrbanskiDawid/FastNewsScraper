@@ -148,3 +148,23 @@ func TestKey(t *testing.T) {
 		t.Errorf("Clean: %s", c)
 	}
 }
+
+func TestParseFeedTimeZones(t *testing.T) {
+	for _, c := range []struct {
+		in string
+		ok bool
+	}{
+		{"Fri, 11 Dec 2026 05:16:00 Z", true}, // hurriyet
+		{"Fri, 11 Dec 2026 05:16:00 +0300", true},
+		{"Fri, 11 Dec 2026 05:16:00 GMT", true},
+		{"Fri, 11 Dec 2026 05:16:00 CST", false}, // China or US Central
+	} {
+		got, ok := ParseFeedTime(c.in)
+		if ok != c.ok {
+			t.Errorf("ParseFeedTime(%q) ok = %v, want %v", c.in, ok, c.ok)
+		}
+		if ok && c.in[len(c.in)-1] == 'Z' && !got.Equal(time.Date(2026, 12, 11, 5, 16, 0, 0, time.UTC)) {
+			t.Errorf("ParseFeedTime(%q) = %v", c.in, got)
+		}
+	}
+}

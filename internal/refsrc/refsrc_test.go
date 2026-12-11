@@ -145,7 +145,7 @@ var (
 func gn(s *Store, prefix string, n int, seen time.Time, baseline bool) {
 	var items []Item
 	for i := range n {
-		items = append(items, Item{Site: "bbc.com", Title: fmt.Sprintf("Story %s %d about the news", prefix, i), PublishedAt: seen.Add(-5 * time.Minute)})
+		items = append(items, Item{Site: "bbc.com", Title: fmt.Sprintf("News about story %s %d", prefix, i), PublishedAt: seen.Add(-5 * time.Minute)})
 	}
 	s.AddItems(items, seen, baseline)
 }
@@ -153,7 +153,7 @@ func gn(s *Store, prefix string, n int, seen time.Time, baseline bool) {
 // ours adds our article for one of those titles, reported at reported, with
 // the title in <title> or only in og:title.
 func ours(s *Store, prefix string, i int, reported time.Time, og bool) {
-	title := fmt.Sprintf("Story %s %d about the news - BBC News", prefix, i)
+	title := fmt.Sprintf("News about story %s %d - BBC News", prefix, i)
 	o := Ours{Site: "bbc.com", URL: fmt.Sprintf("https://www.bbc.com/news/%s-%d", prefix, i), DiscoveredAt: reported.Add(-time.Minute), ReportedAt: reported}
 	if og {
 		o.Title, o.Social = "BBC", map[string]string{"og:title": title}
@@ -235,7 +235,7 @@ func TestSnapshotBaselineHasNoLead(t *testing.T) {
 func TestAddItemsKeepsFirstSighting(t *testing.T) {
 	s := NewStore()
 	gn(s, "a", 1, now.Add(-3*time.Hour), false)
-	if fresh := s.AddItems([]Item{{Site: "bbc.com", Title: "Story a 0 about the news"}}, now, false); len(fresh) != 0 {
+	if fresh := s.AddItems([]Item{{Site: "bbc.com", Title: "News about story a 0"}}, now, false); len(fresh) != 0 {
 		t.Errorf("re-listed item counted as new: %+v", fresh)
 	}
 }
@@ -249,5 +249,44 @@ func TestStatsFieldsAlwaysPresent(t *testing.T) {
 		if _, ok := m[f]; !ok {
 			t.Errorf("field %s missing from %s", f, raw)
 		}
+	}
+}
+
+// Templated pages (match stats, TV listings) are left out; CJK titles that
+// share only their section names are not.
+func TestSnapshotDropsTemplatedPages(t *testing.T) {
+	s := NewStore()
+	seen := now.Add(-2 * time.Hour)
+	gn(s, "a", 10, seen, false)
+	var items []Item
+	for i := range MinTemplate {
+		items = append(items, Item{Site: "bbc.com", Title: fmt.Sprintf("Team %d vs Team %d: League One stats & head-to-head", i, i+1)})
+	}
+	for i := range MinTemplate {
+		items = append(items, Item{Site: "bbc.com", Title: fmt.Sprintf("立委補選第%d次民調結果出爐| 政治 | 要聞", i)})
+	}
+	s.AddItems(items, seen, false)
+	st, _ := s.Snapshot("bbc.com", now, runStart)
+	if st.Items != 10+MinTemplate {
+		t.Errorf("items = %d, want %d: the stats pages dropped, the CJK articles kept", st.Items, 10+MinTemplate)
+	}
+	if m := s.Missed("bbc.com", now, runStart); len(m) != st.Items-st.Found {
+		t.Errorf("missed = %d, want %d", len(m), st.Items-st.Found)
+	}
+}
+
+// Google News shows the headline as first published or the <h1>; a page
+// whose <title> was edited still matches through those.
+func TestMatchByHeadlineAndSourceTitle(t *testing.T) {
+	s := NewStore()
+	seen := now.Add(-2 * time.Hour)
+	s.AddItems([]Item{
+		{Site: "bbc.com", Title: "Why packaging is becoming collectable"},
+		{Site: "bbc.com", Title: "守承諾與北市社工客廳會 蔣萬安說明"},
+	}, seen, false)
+	s.AddOurs(Ours{Site: "bbc.com", URL: "https://www.bbc.com/news/a", Title: "Why packaging has become collectable - BBC News", Headline: "Why packaging is becoming collectable"})
+	s.AddOurs(Ours{Site: "bbc.com", URL: "https://udn.com/news/story/1", Title: "信守承諾與北市社工客廳會 | 聯合新聞網", SourceTitle: "守承諾與北市社工客廳會 蔣萬安說明"})
+	if m := s.Missed("bbc.com", now, runStart); len(m) != 0 {
+		t.Errorf("missed %v", m)
 	}
 }

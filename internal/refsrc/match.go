@@ -2,8 +2,10 @@ package refsrc
 
 import (
 	"sort"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"exa-crawler/internal/page"
 )
@@ -14,6 +16,8 @@ type Ours struct {
 	Site         string            `json:"site"`
 	URL          string            `json:"url"`
 	Title        string            `json:"title"`
+	SourceTitle  string            `json:"source_title"`
+	Headline     string            `json:"headline"`
 	Social       map[string]string `json:"social"`
 	DiscoveredAt time.Time         `json:"discovered_at"`
 	FetchedAt    time.Time         `json:"fetched_at"`
@@ -53,11 +57,13 @@ type Stats struct {
 
 // Window and thresholds of a snapshot.
 const (
-	WindowLen = 6 * time.Hour    // Google News items first listed in the last 6 h…
-	Margin    = 30 * time.Minute // …except the last 30 min: time for us to report one it had first
-	MinItems  = 10               // fewer Google News items: the site is skipped
-	MinLead   = 10               // fewer timed matches: no lead (a few re-listed old stories would swing the median)
-	Keep      = 24 * time.Hour   // how long articles are kept for matching
+	WindowLen   = 6 * time.Hour    // Google News items first listed in the last 6 h…
+	Margin      = 30 * time.Minute // …except the last 30 min: time for us to report one it had first
+	MinItems    = 10               // fewer Google News items: the site is skipped
+	MinLead     = 10               // fewer timed matches: no lead (a few re-listed old stories would swing the median)
+	MinTemplate = 3                // items sharing a title ending: templated pages, left out
+	tailWords   = 3                // words of that ending
+	Keep        = 24 * time.Hour   // how long articles are kept for matching
 )
 
 // Store holds our articles and the Google News items, per site. Safe for
@@ -73,7 +79,10 @@ func NewStore() *Store {
 }
 
 // AddOurs indexes one of our records under its URL and every title key of
-// its title, og:title and twitter:title. The first record of a key wins.
+// its title, og:title, twitter:title, <h1> and the title its source gave
+// the link (sitemap news:title, feed title). Google News shows the
+// headline as first published or the <h1>, which pages often differ from
+// in <title> (udn, bbc). The first record of a key wins.
 func (s *Store) AddOurs(o Ours) {
 	if o.Site == "" || o.URL == "" {
 		return
@@ -86,7 +95,7 @@ func (s *Store) AddOurs(o Ours) {
 		s.ours[o.Site] = m
 	}
 	keys := []string{page.Key(o.URL)}
-	for _, t := range []string{o.Title, o.Social["og:title"], o.Social["twitter:title"]} {
+	for _, t := range []string{o.Title, o.Social["og:title"], o.Social["twitter:title"], o.Headline, o.SourceTitle} {
 		keys = append(keys, TitleKeys(t)...)
 	}
 	for _, k := range keys {
@@ -135,20 +144,15 @@ func (s *Store) match(it *Item) *Ours {
 	return nil
 }
 
-// Snapshot compares one site with Google News over the window ending now:
-// the Google News items first listed between WindowLen and Margin ago and
-// published after runStart. ok is false when there are fewer than MinItems:
-// the site is then skipped.
+// Snapshot compares one site with Google News over the window ending now
+// (see window). ok is false when there are fewer than MinItems: the site is
+// then skipped.
 func (s *Store) Snapshot(site string, now, runStart time.Time) (Stats, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	from, to := now.Add(-WindowLen), now.Add(-Margin)
 	st := Stats{Time: now, Site: site}
 	var leads []float64
-	for _, it := range s.items[site] {
-		if it.SeenAt.Before(from) || it.SeenAt.After(to) || (!it.PublishedAt.IsZero() && it.PublishedAt.Before(runStart)) {
-			continue
-		}
+	for _, it := range s.window(site, now, runStart) {
 		st.Items++
 		o := s.match(it)
 		if o == nil {
@@ -167,6 +171,67 @@ func (s *Store) Snapshot(site string, now, runStart time.Time) (Stats, bool) {
 		st.LeadP50Min = round1(median(leads))
 	}
 	return st, true
+}
+
+// Missed lists the items a Snapshot of site at now counts and finds no
+// record of ours for, oldest listing first: where to look when found % is
+// low.
+func (s *Store) Missed(site string, now, runStart time.Time) []Item {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Item
+	for _, it := range s.window(site, now, runStart) {
+		if s.match(it) == nil {
+			out = append(out, *it)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].SeenAt.Before(out[j].SeenAt) })
+	return out
+}
+
+// window is the site's Google News items a snapshot at now counts: first
+// listed between WindowLen and Margin ago, published after runStart, and
+// not templated pages: titles that end in the same words as MinTemplate
+// or more of the window's items are generated pages, not articles ("X vs Y:
+// League One stats & head-to-head" on bbc, "<show> 11 Aralık 2026 - Saat
+// Kaçta Başlıyor? - TV Rehberi" on hurriyet).
+func (s *Store) window(site string, now, runStart time.Time) []*Item {
+	from, to := now.Add(-WindowLen), now.Add(-Margin)
+	var in []*Item
+	tails := map[string]int{}
+	for _, it := range s.items[site] {
+		if it.SeenAt.Before(from) || it.SeenAt.After(to) || (!it.PublishedAt.IsZero() && it.PublishedAt.Before(runStart)) {
+			continue
+		}
+		in = append(in, it)
+		if t := titleTail(it.Title); t != "" {
+			tails[t]++
+		}
+	}
+	out := in[:0]
+	for _, it := range in {
+		if t := titleTail(it.Title); t == "" || tails[t] < MinTemplate {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// titleTail is the normalised last tailWords words of a title, or "" when
+// it has fewer. Scripts written without spaces (Chinese, Japanese, Thai)
+// have no words to count: their spaces only set off section names, which
+// real articles share ("…| 政治 | 要聞" on udn).
+func titleTail(title string) string {
+	for _, r := range title {
+		if unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar) {
+			return ""
+		}
+	}
+	w := strings.Fields(title)
+	if len(w) <= tailWords {
+		return ""
+	}
+	return NormTitle(strings.Join(w[len(w)-tailWords:], " "))
 }
 
 // Sites lists the sites that have Google News items.

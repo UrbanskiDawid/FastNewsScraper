@@ -51,17 +51,23 @@ func (w *Worker) readRobots(ctx context.Context) {
 		slog.Info("robots.txt not read, no crawl delay", "site", w.site.Domain, "url", u, "status", status, "err", err)
 		return
 	}
-	w.handleRobots(resp.Body)
+	w.handleRobots(resp.Body, true)
 }
 
-// handleRobots applies a robots.txt body: its Crawl-delay goes to the
-// budget, its Sitemap lines become discovery candidates.
-func (w *Worker) handleRobots(body []byte) {
+// handleRobots applies a robots.txt body: its Sitemap lines become
+// discovery candidates and, with applyDelay (the site's own robots.txt, not
+// a subdomain's), its Crawl-delay goes to the budget.
+func (w *Worker) handleRobots(body []byte, applyDelay bool) {
 	maps, delay := page.ParseRobots(body)
 	if d := w.disc; d != nil {
 		for _, m := range maps {
-			d.add(candidate{url: m, kind: candSitemap, origin: "robots", prio: sitemapPrio(m)})
+			if w.onSite(m) {
+				d.add(candidate{url: m, kind: candSitemap, origin: "robots", prio: sitemapPrio(m)})
+			}
 		}
+	}
+	if !applyDelay {
+		return
 	}
 	if delay > maxRobotsDelay {
 		slog.Warn("robots.txt crawl delay capped", "site", w.site.Domain, "seconds", delay, "cap", maxRobotsDelay)

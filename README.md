@@ -76,6 +76,9 @@ watcher starts a worker for it. Everything else is automatic:
    - feeds in `<head>` and feed links on the page, including pages that list feeds
    - `robots.txt` → sitemaps → news and today's children of sitemap indexes
    - common feed and sitemap paths
+   - the same on the site's other hosts the homepage links to (robots.txt and
+     common paths of `biz.chosun.com`, `money.udn.com`, `jogja.antaranews.com`),
+     three new hosts a round, most-linked first
 
    A candidate is kept if it lists fresh same-site articles. Discovery runs
    again every 30 min, so a new day's sitemap is picked up.

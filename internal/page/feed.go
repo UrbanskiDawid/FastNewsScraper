@@ -187,7 +187,7 @@ var feedLayouts = []string{time.RFC3339Nano, "2006-01-02T15:04:05Z0700", "2006-0
 	"2006-01-02T15:04:05.999999999Z0700", "2006-01-02 15:04:05Z07:00", "2006-01-02 15:04:05 -0700",
 	time.RFC1123Z, "Mon, 2 Jan 2006 15:04:05 -0700", "Mon, 2 Jan 2006 15:04 -0700", "2 Jan 2006 15:04:05 -0700",
 	"Mon,2 Jan 2006 15:04:05 -0700", time.RFC1123, "Mon, 2 Jan 2006 15:04:05 MST", "Mon, 2 Jan 2006 15:04 MST",
-	"2 Jan 2006 15:04:05 MST"}
+	"2 Jan 2006 15:04:05 MST", "Mon, 2 Jan 2006 15:04:05 Z0700"} // the last: "… 05:16:00 Z" (hurriyet)
 
 // ParseFeedTime reads a feed or sitemap time. Only times with a real zone
 // are accepted: a numeric offset, Z, or GMT/UTC by name (other zone names

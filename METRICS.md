@@ -45,10 +45,12 @@ fetched too, with requests nothing new needs, and reported with
 | `site`, `url` | string | |
 | `source` | string | the source (homepage, feed or sitemap) that showed the link **first** |
 | `source_kind` | string | its kind: `home`, `feed`, `sitemap` (`section` before section pages were dropped) |
+| `source_title` | string | the title that source gave the link: link text, feed item title, sitemap `news:title` |
 | `seen_by` | int | how many sources had shown the link by the time it was fetched |
 | `discovered_at` | time | **when the link was first seen**: the discovery time |
 | `fetched_at`, `status`, `error` | | the article fetch |
 | `canonical`, `title`, `description` | string | from `<head>` |
+| `headline` | string | text of the page's first `<h1>` |
 | `published`, `modified` | string | publish/modify time exactly as the page (or URL) writes it |
 | `published_source` | string | where `published_at` came from (see *Publish time* below): `jsonld`, `meta`, `feed` (the time the feed or sitemap gave for the link, used when the page's own structured data has none), `time_pub`, `url`, `time`, `text`, `url_day`, `modified`, or `fetched` = fallback |
 | `published_zone` | string | set when the value had no zone: where the zone came from (`page`, `tz`, `locale`, `tld`) |
@@ -162,6 +164,8 @@ Written by **refwatch** (see *Reference comparison* below). Every field is set o
 A site with fewer than 10 Google News articles in the window gets no row.
 `data/ref/gnews.jsonl` keeps every Google News item with its first sighting
 (`site`, `url`, `title`, `seen_at`, `published_at`, `baseline`).
+`data/ref/missed.jsonl` (rewritten every snapshot) lists the window's Google
+News items we have no match for, same fields: where to look when found % is low.
 `refwatch_logs`: refwatch's log.
 
 ### `crawler_logs` — every log line
@@ -267,6 +271,11 @@ nothing but the domain:
    sitemaps; 40 probes in the first round, 8 in each later round.
 4. Every 30 min in steady state a new round re-reads robots.txt, the sitemap
    indexes and the homepage's links, so a new day's sitemap is picked up.
+5. Other hosts of the site: each round also queues the robots.txt and common
+   paths of up to 3 not yet tried hosts the homepage links to (most article
+   links first, then most links), so news kept on subdomains (`biz.chosun.com`,
+   `money.udn.com`, regional `*.antaranews.com`) is found too. Their sitemaps
+   and feeds take the same 8 slots; their `Crawl-delay` is not applied.
 
 A source's first good response is its **baseline**: those links existed
 before we watched it and are only marked seen (a feed item dated after the run
@@ -388,11 +397,19 @@ How:
 - **Cleaning Google News:** items of other sites, titles repeated within one
   answer (sina's comment pages) and titles that are not headlines
   (`page.Headline`: topic pages such as "FRANJA DE GAZA") are dropped; the
-  ` - Publisher` suffix is cut.
+  ` - Publisher` suffix is cut. Templated pages are left out of the window:
+  titles ending in the same 3 words as ≥ 5 of the site's items in it ("X vs
+  Y: League One stats & head-to-head", "… - Saat Kaçta Başlıyor? - TV
+  Rehberi", "Gold Price Today in …"). Not applied to titles in scripts
+  written without spaces (Chinese, Japanese, Thai): there the shared words
+  are section names of real articles (`| 政治 | 要聞` on udn).
 - **Matching** by title: NFKC, lower case, letters and digits only, tried
   whole and cut at the first and the last separator (` - BBC News`,
   `标题|标签_新浪新闻`), at least 8 characters. Our side is indexed under its
-  `<title>`, `og:title`, `twitter:title` and URL.
+  `<title>`, `og:title`, `twitter:title`, `headline` (`<h1>`), `source_title`
+  (sitemap `news:title`, feed title) and URL: Google News often shows the
+  `<h1>` or the headline as first published while the page's `<title>` has
+  been edited (bbc, udn).
 - **Window:** Google News items first listed between 6 h and 30 min ago,
   published after the run start. The 30 min give us time to report an
   article Google News had first. Each snapshot is recomputed from scratch, so
@@ -587,7 +604,8 @@ The identities are kept in the worker state, so this holds across restarts
 ## Discovery rules
 
 - Candidates go in priority order: `<link rel=alternate>` feeds; robots.txt and
-  sitemaps whose URL says `news`; feed links; other sitemaps; common paths.
+  sitemaps whose URL says `news` or `today`; feed links; other sitemaps and
+  other hosts' robots.txt; common paths.
 - A link counts as a feed link when a path segment names a feed (`/rss`,
   `/feeds/`, `SectionRss`, `top-stories-rss.xml`) or the query does
   (`?format=rss`); a word inside a hyphenated article slug does not.

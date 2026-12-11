@@ -11,6 +11,8 @@
 //
 //	ref/gnews.jsonl   every item Google News listed, with its first sighting
 //	ref/stats.jsonl   every 5 min, one row per site (stream crawler_ref_stats)
+//	ref/missed.jsonl  the newest snapshot's items we have no match for
+//	                  (rewritten each time): where to look when found % is low
 //
 // A restart rebuilds everything from gnews.jsonl and articles.jsonl.
 //
@@ -106,7 +108,9 @@ func main() {
 		now := time.Now()
 		store.Prune(now)
 		rows := 0
+		var missed []refsrc.Item
 		for _, s := range siteList() {
+			missed = append(missed, store.Missed(s.Domain, now, runStart)...)
 			st, ok := store.Snapshot(s.Domain, now, runStart)
 			if !ok {
 				continue // too few Google News items: skipped
@@ -117,7 +121,10 @@ func main() {
 				ship.SendAt("crawler_ref_stats", st.Time, st)
 			}
 		}
-		slog.Info("reference snapshot", "sites", rows)
+		if err := writeAll(filepath.Join(refDir, "missed.jsonl"), missed); err != nil {
+			slog.Warn("write missed items", "err", err)
+		}
+		slog.Info("reference snapshot", "sites", rows, "missed", len(missed))
 	}
 	snapshot() // gnews.jsonl holds hours of history: show it at once
 	tick := time.NewTicker(statEvery)
@@ -285,4 +292,24 @@ func jsonl[T any](path string) (write func(T), close func()) {
 			slog.Error("write", "path", path, "err", err)
 		}
 	}, func() { f.Close() }
+}
+
+// writeAll replaces path with one JSON line per item, atomically.
+func writeAll[T any](path string, items []T) error {
+	tmp := path + ".tmp"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(f)
+	for _, it := range items {
+		if err := enc.Encode(it); err != nil {
+			f.Close()
+			return err
+		}
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }

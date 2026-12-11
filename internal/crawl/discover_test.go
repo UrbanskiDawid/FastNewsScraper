@@ -132,3 +132,48 @@ func TestRetireSourceThatNeverLeads(t *testing.T) {
 		t.Fatalf("retired source that led is %s", idle.State)
 	}
 }
+
+// A subdomain carrying the news (timesofindia.indiatimes.com) is found from
+// the homepage's links: its robots.txt sitemaps become candidates, its
+// Crawl-delay is not applied, and hosts are taken most-linked first, a few
+// a round.
+func TestOtherHostsAreDiscovered(t *testing.T) {
+	home := `<html><body>
+<a href="https://www.example.com/about">about</a>
+<a href="https://news.example.com/india/story-one-two-three/123456.cms">a</a>
+<a href="https://news.example.com/india/story-four-five-six/123457.cms">b</a>
+<a href="https://shop.example.com/">shop</a>
+<a href="https://a.example.com/">a</a><a href="https://b.example.com/">b</a><a href="https://c.example.com/">c</a>
+<a href="https://other.org/x">off site</a></body></html>`
+	site := xmlSite{"https://news.example.com/robots.txt": "Crawl-delay: 30\nSitemap: https://news.example.com/sitemap/today\nSitemap: https://other.org/s.xml\n"}
+	w := discWorker(site)
+	resp := &fetch.Response{FinalURL: "https://www.example.com/", Status: 200, Body: []byte(home),
+		Header: http.Header{"Content-Type": {"text/html"}}}
+	if got := w.otherHosts("www.example.com", resp); len(got) != 5 || got[0] != "news.example.com" {
+		t.Fatalf("otherHosts = %v, want news.example.com first of 5", got)
+	}
+	w.fromHomepage(resp)
+	var robots []string
+	for _, c := range w.disc.queue {
+		if c.kind == candRobots && c.origin == originHost {
+			robots = append(robots, c.url)
+		}
+	}
+	if len(robots) != hostsPerRound || robots[0] != "https://news.example.com/robots.txt" {
+		t.Fatalf("subdomain robots queued = %v", robots)
+	}
+	w.probe(context.Background(), candidate{url: robots[0], kind: candRobots, origin: originHost, prio: prioSitemap})
+	if w.budget.CrawlDelay() != 0 {
+		t.Fatalf("a subdomain's Crawl-delay was applied: %v", w.budget.CrawlDelay())
+	}
+	today := false
+	for _, c := range w.disc.queue {
+		if strings.Contains(c.url, "other.org") {
+			t.Fatalf("off-site sitemap queued: %s", c.url)
+		}
+		today = today || (c.url == "https://news.example.com/sitemap/today" && c.prio == prioNews)
+	}
+	if !today {
+		t.Fatalf("the subdomain's today sitemap is not queued as a news sitemap: %+v", w.disc.queue)
+	}
+}
