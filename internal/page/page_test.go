@@ -19,6 +19,8 @@ func TestLooksLikeArticle(t *testing.T) {
 		"https://www.ce.cn/xwzx/gnsz/gdxw/202612/t20261210_3326151.shtml",
 		"https://www.cnnbrasil.com.br/politica/o-grande-debate-stf-sera-capaz-de-julgar-eventuais-crimes-de-ministros/",
 		"https://www.hoodline.com/2026/12/procare-adds-garland-site-to-its-texas-clinic-network/",
+		"http://www1.youm7.com/News.asp?NewsID=121354", // id in the query (old youm7)
+		"https://example.com/view.php?article_id=88213",
 	}
 	no := []string{
 		"https://www.bbc.com/",
@@ -30,6 +32,10 @@ func TestLooksLikeArticle(t *testing.T) {
 		"https://topic.eastmoney.com/detail/MG10YTCCYQ.html",
 		"https://www.example.com/account/ProcessLogout",
 		"https://www.bbc.com/news/articles/c39m1gwwdlgo.jpg",
+		"https://example.com/list.php?id=123456",       // bare id: listings use it too
+		"https://example.com/News.asp?NewsID=12",       // too short for an article id
+		"https://example.com/News.asp?NewsID=abc12345", // not all digits
+		"https://example.com/?NewsID=121354",           // the homepage
 	}
 	for _, s := range yes {
 		u, _ := url.Parse(s)

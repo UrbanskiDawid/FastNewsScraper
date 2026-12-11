@@ -154,6 +154,11 @@ func ResolvePublished(dates []page.Date, locale, rawURL string, fetched time.Tim
 			if !zoned {
 				p.Zone = zoneFrom
 			}
+			if day {
+				if r, ok := refineDay(p, dates, loc, zoneFrom, fetched); ok {
+					return r, ""
+				}
+			}
 			return p, ""
 		}
 	}
@@ -162,6 +167,43 @@ func ResolvePublished(dates []page.Date, locale, rawURL string, fetched time.Tim
 		why += "; rejected: " + strings.Join(rejected, "; ")
 	}
 	return Published{At: fetched, Source: SrcFetched}, why
+}
+
+// refineDay looks for the time of day of a publish day: a page often gives
+// the day in its metadata (ce.cn <meta name="publishdate" content="2024-01-15">)
+// and the full time only in a lower-ranked place (the byline text
+// "2024-01-15 18:22"). The first candidate, in rank order, with a time on
+// that same day wins. A modified time never does: it is only an upper bound.
+func refineDay(p Published, dates []page.Date, loc *time.Location, zoneFrom string, fetched time.Time) (Published, bool) {
+	for _, src := range rank {
+		if src == page.SrcModified {
+			continue
+		}
+		for _, d := range dates {
+			if d.Source != src {
+				continue
+			}
+			t, zoned, day, ok := parseAny(d.Value, loc)
+			if !ok || day || t.Year() < 1995 || !fetched.IsZero() && t.After(fetched.Add(FutureSlack)) {
+				continue
+			}
+			if !sameDay(t.In(p.At.Location()), p.At) {
+				continue
+			}
+			r := Published{At: t, Source: d.Source, Raw: d.Value, Zoned: zoned}
+			if !zoned {
+				r.Zone = zoneFrom
+			}
+			return r, true
+		}
+	}
+	return Published{}, false
+}
+
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
 }
 
 var (

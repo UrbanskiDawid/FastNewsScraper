@@ -5,3 +5,5 @@ data/
 config/
 openobserve-data/
 .env
+eval/golden/
+eval/results.json

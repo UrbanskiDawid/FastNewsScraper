@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -161,6 +162,9 @@ func LooksLikeArticle(u *url.URL) bool {
 	if p == "" || p == "/" || skipExt[strings.ToLower(path.Ext(p))] {
 		return false
 	}
+	if queryID(u.Query()) {
+		return true
+	}
 	digits := 0
 	for _, c := range p {
 		if c >= '0' && c <= '9' {
@@ -176,6 +180,27 @@ func LooksLikeArticle(u *url.URL) bool {
 		return true
 	}
 	return strings.Contains(trimmed, "/") && opaqueID(strings.TrimSuffix(last, path.Ext(last)))
+}
+
+// articleIDKey matches query keys that name an article's id: NewsID (old
+// youm7 /News.asp?NewsID=121354), article_id, storyId, postid, contentid,
+// docid. A bare "id" stays out: listings and widgets use it as well.
+var articleIDKey = regexp.MustCompile(`^(news|article|story|post|content|doc)_?id$`)
+
+// queryID reports whether the query carries an article id: a key
+// articleIDKey matches, with a value of 5+ digits and nothing else.
+func queryID(q url.Values) bool {
+	for k, vs := range q {
+		if !articleIDKey.MatchString(strings.ToLower(k)) {
+			continue
+		}
+		for _, v := range vs {
+			if len(v) >= 5 && strings.Trim(v, "0123456789") == "" {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // opaqueID reports whether s looks like a generated id rather than a word:
