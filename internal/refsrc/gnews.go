@@ -15,23 +15,12 @@ import (
 
 // GNews polls Google News RSS search: site:<domain> when:1h, in the site's
 // own edition (language and country). It lists at most 100 items, ordered by
-// relevance, so busy sites can be truncated (Poll's capped). The links are
-// Google redirects, so items are matched by title; the seen time is the
-// first poll that listed the item.
+// relevance, so on busy sites it can leave articles out. The links are
+// Google redirects, so items are matched by title.
 type GNews struct {
 	Client *http.Client
-	Base   string        // default https://news.google.com/rss/search
-	Every  time.Duration // per-site poll interval, default 5 min
+	Base   string // default https://news.google.com/rss/search
 }
-
-// GNewsCap is the most items Google News returns for one query.
-const GNewsCap = 100
-
-func (g *GNews) Name() string              { return "gnews" }
-func (g *GNews) Interval() time.Duration   { return or(g.Every, 5*time.Minute) }
-func (g *GNews) Gap() time.Duration        { return 3 * time.Second }
-func (g *GNews) Resolution() time.Duration { return g.Interval() }
-func (g *GNews) Lookback() time.Duration   { return time.Hour }
 
 // edition is a Google News edition: hl, gl, ceid.
 type edition struct{ hl, gl, ceid string }
@@ -84,13 +73,13 @@ func (g *GNews) QueryURL(domain string) string {
 	return base + "?" + q.Encode()
 }
 
-func (g *GNews) Poll(ctx context.Context, site sites.Site) ([]Item, bool, error) {
-	body, _, err := get(ctx, g.Client, g.QueryURL(site.Domain))
+// Poll returns what Google News lists for the site now (SeenAt unset).
+func (g *GNews) Poll(ctx context.Context, site sites.Site) ([]Item, error) {
+	body, err := get(ctx, g.Client, g.QueryURL(site.Domain))
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
-	items, err := ParseGNews(body, site.Domain)
-	return items, listed(body, "<item>") >= GNewsCap, err
+	return ParseGNews(body, site.Domain)
 }
 
 type gnRSS struct {
@@ -107,10 +96,11 @@ type gnRSS struct {
 
 // ParseGNews reads a Google News RSS answer. Items from another site are
 // dropped (site: is a search hint, not a filter), the " - Publisher" suffix
-// is cut from titles, and titles repeated within one answer are dropped:
-// those are pages that share one generic title (sina's comment pages,
-// "新浪跟帖_新浪网"), not articles. SeenAt is left zero: the caller stamps
-// the first poll that listed the item.
+// is cut from titles, and two kinds of non-articles are dropped: titles
+// repeated within one answer (sina's comment pages, all "新浪跟帖_新浪网")
+// and titles that do not read as a headline (page.Headline: elmundo's topic
+// pages "FRANJA DE GAZA", "Javier Sánchez"). SeenAt is left zero: the
+// caller stamps the first poll that listed the item.
 func ParseGNews(body []byte, domain string) ([]Item, error) {
 	var r gnRSS
 	if err := xml.Unmarshal(body, &r); err != nil {
@@ -132,12 +122,12 @@ func ParseGNews(body []byte, domain string) ([]Item, error) {
 		if pub.IsZero() {
 			pub, _ = time.Parse(time.RFC1123Z, strings.TrimSpace(it.PubDate))
 		}
-		out = append(out, Item{Ref: "gnews", Site: domain, URL: strings.TrimSpace(it.Link), Title: title, PublishedAt: pub.UTC()})
+		out = append(out, Item{Site: domain, URL: strings.TrimSpace(it.Link), Title: title, PublishedAt: pub.UTC()})
 		count[NormTitle(title)]++
 	}
 	kept := out[:0]
 	for _, it := range out {
-		if k := NormTitle(it.Title); k != "" && count[k] == 1 {
+		if k := NormTitle(it.Title); k != "" && count[k] == 1 && page.Headline(it.Title) {
 			kept = append(kept, it)
 		}
 	}

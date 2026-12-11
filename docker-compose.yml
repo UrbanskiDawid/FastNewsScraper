@@ -14,8 +14,8 @@
 # which deploy/deploy.sh creates once and never changes:
 #   OO_USER, OO_PASSWORD, OO_TOKEN
 # Streams (org "default"): crawler_logs, crawler_requests, crawler_articles,
-# crawler_site_stats; from refwatch: crawler_ref_compare, crawler_reference,
-# crawler_ref_polls, refwatch_logs (fields: METRICS.md).
+# crawler_site_stats; from refwatch: crawler_ref_stats, refwatch_logs
+# (fields: METRICS.md).
 #
 # Dashboards ("Crawler · Workers", "Crawler · Overview", "Crawler · Site",
 # "Crawler · Reference") are defined in
@@ -31,10 +31,6 @@ services:
       ZO_ROOT_USER_PASSWORD: ${OO_PASSWORD:?missing}
       ZO_ROOT_USER_TOKEN: ${OO_TOKEN:?missing}   # fixed ingestion token: survives restarts
       ZO_DATA_DIR: /data
-      # Reference comparison rows (crawler_ref_compare) carry the article's
-      # time, which is at least the 3 h settle window old; the default only
-      # accepts rows up to 5 h old, so an outage of refwatch would lose rows.
-      ZO_INGEST_ALLOWED_UPTO: "72"
     volumes:
       - ./openobserve-data:/data
     ports:
@@ -55,9 +51,9 @@ services:
       OO_USER: ${OO_USER}
       OO_PASSWORD: ${OO_PASSWORD}
 
-  # Compares the crawler with outside references (GDELT, Google News) per
-  # site: evaluation only. Talks only to the references' hosts, never to a
-  # crawled site; reads data/articles.jsonl, writes only data/ref/.
+  # Compares the crawler with Google News per site: evaluation only. Talks
+  # only to news.google.com, never to a crawled site; reads
+  # data/articles.jsonl, writes only data/ref/.
   refwatch:
     image: news-crawler:latest
     entrypoint: ["refwatch"]

@@ -34,10 +34,11 @@ func NormTitle(s string) string {
 var titleSeps = []string{" - ", " | ", " – ", " — ", "｜", " :: ", "_", "|"}
 
 // TitleKeys are the keys a title is matched under: the whole title, and the
-// title without its last " - Site name" style segment. Both sides are
-// indexed and looked up under all their keys, so "Headline - BBC News" (the
-// page) matches "Headline" (Google News, which cuts its own suffix).
-// Keys shorter than minTitleKey are left out.
+// title cut at its first and at its last separator. Pages append the site
+// name ("Headline - BBC News", "標題 | 聯合新聞網") and sina appends tags too
+// ("标题|标签|标签_新浪新闻"); Google News cuts its own suffix. Our side is
+// indexed and the Google News side looked up under all their keys. Keys
+// shorter than minTitleKey are left out.
 func TitleKeys(title string) []string {
 	var keys []string
 	add := func(s string) {
@@ -54,14 +55,20 @@ func TitleKeys(title string) []string {
 	}
 	title = strings.TrimSpace(title)
 	add(title)
-	best := -1
+	first, last := -1, -1
 	for _, sep := range titleSeps {
-		if i := strings.LastIndex(title, sep); i > best {
-			best = i
+		if i := strings.Index(title, sep); i > 0 && (first < 0 || i < first) {
+			first = i
+		}
+		if i := strings.LastIndex(title, sep); i > last {
+			last = i
 		}
 	}
-	if best > 0 {
-		add(title[:best])
+	if first > 0 {
+		add(title[:first])
+	}
+	if last > 0 {
+		add(title[:last])
 	}
 	return keys
 }

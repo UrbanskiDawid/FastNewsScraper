@@ -18,7 +18,7 @@ deploy/deploy.sh                 # copy to the server, build, (re)start: continu
 
 Locally: `go run ./cmd/crawler -sites sites.yaml -data data`. The dashboards are in OpenObserve
 (`127.0.0.1:5080` on the server, through an SSH tunnel): *Crawler · Workers*,
-*Crawler · Overview*, *Crawler · Site*, and *Crawler · Reference* (each site against GDELT and Google News). Every panel is shown in [METRICS.md](METRICS.md#dashboards).
+*Crawler · Overview*, *Crawler · Site*, and *Crawler · Reference* (each site against Google News). Every panel is shown in [METRICS.md](METRICS.md#dashboards).
 
 ![Crawler · Workers dashboard: 19 workers, 2,070 new articles, 20,386 requests, discovery delay p50 4 min](docs/img/dash-workers.png)
 *Crawler · Workers on the live run (11 Dec 2026, last 3 h): 19 sites, 2,070 new
@@ -48,7 +48,7 @@ sites.yaml ──(reloaded every 5 s)──► one Worker per site ──► Tra
 | `internal/page` | parsing: links, feeds and sitemaps, article metadata and dates, main text, URL templates, is-it-an-article |
 | `internal/measure` | the measurement rules shared by the crawler and the dashboards: publish time, article class, late |
 | `cmd/provision` | dashboards as code |
-| `cmd/refwatch`, `internal/refsrc` | evaluation only: compares each site with outside references (GDELT, Google News), never contacts a crawled site |
+| `cmd/refwatch`, `internal/refsrc` | evaluation only: compares each site with Google News, never contacts a crawled site |
 
 **One worker per site, one request at a time.** A site's budget is a few
 requests a minute, so concurrency within a site buys nothing. What matters is
@@ -145,7 +145,7 @@ then 1 min on the second strike, and resumed on the first good answer.*
 | how fast? | **report latency** = reported − published (article fetched and delivered), for articles published after the run started (p50/p90 per site); its discovery part **delay** = discovered − published, and **queue wait** = reported − discovered | `report_delay_s`, `delay_s`, `queue_wait_s`, dashboards; every part of it (site lag, poll gap, queue, budget wait, fetch, processing) in [LATENCY.md](LATENCY.md) |
 | how fast *could* it be? | each new article's delay split into **poll gap** (time since the finding source's previous answer: the most our polling added) and **site lag** (the rest: the least the site took to list it). Poll gap ≈ delay: budget-bound; site lag ≫ poll gap: the source is slow, find a faster one | `poll_gap_s`, `site_lag_s`; `home_poll_interval_s`, sources `budget_share_pct` |
 | how complete? | **late %** (found > 30 min after publication); for coverage, see the reference row below | `late` (`crawler_articles`) |
-| against an outside reference? | per site, our new articles vs what **GDELT** and **Google News** list: both / only ours / only the reference (missed), % of the reference we found, and on shared articles who had it first (lead) | `crawler_ref_compare`, *Crawler · Reference* |
+| against an outside reference? | per site against **Google News**: **found %** (of the articles it listed, the share we reported too) and **lead** (median minutes we reported them before it listed them) | `crawler_ref_stats`, *Crawler · Reference* |
 | does it only count new articles? | each article is classed `new` / `resurfaced` / `startup` / `future` / `unknown` from a publish time resolved from JSON-LD, meta, `<time>`, URL and text, with the time zone inferred from the page, locale or TLD | `class`, `published_source`, `published_zone` |
 | within budget? | every request logged with its grant time | `requests.jsonl`, `crawler_requests` |
 

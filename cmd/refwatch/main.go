@@ -1,17 +1,18 @@
-// refwatch compares the crawler with outside references ("golden sources":
-// GDELT and Google News) per site: how many articles each side has, which
-// ones only one side has, and who had each shared article first.
+// refwatch compares the crawler with Google News, per site, on two values
+// (METRICS.md → Reference comparison):
 //
-// It is evaluation only and runs beside the crawler. It contacts only the
-// references' own hosts (never a crawled site: that would spend the site's
-// budget), reads the crawler's articles.jsonl read-only, and writes only
-// under <data>/ref/:
+//	found %  of the articles Google News listed, the share we reported too
+//	lead     median of (Google News first listed it − we reported it), minutes
 //
-//	ref/<ref>.jsonl     every item a reference listed (stream crawler_reference)
-//	ref/polls.jsonl     every poll of a reference (stream crawler_ref_polls)
-//	ref/compare.jsonl   one row per article and reference, once it is -settle
-//	                    old (stream crawler_ref_compare, Crawler · Reference)
-//	ref/state.json      what survives a restart
+// It is evaluation only and runs beside the crawler. It contacts only
+// news.google.com (never a crawled site: that would spend the site's
+// budget), reads the crawler's articles.jsonl, and writes only under
+// <data>/ref/:
+//
+//	ref/gnews.jsonl   every item Google News listed, with its first sighting
+//	ref/stats.jsonl   every 5 min, one row per site (stream crawler_ref_stats)
+//
+// A restart rebuilds everything from gnews.jsonl and articles.jsonl.
 //
 //	go run ./cmd/refwatch -sites sites.yaml -data data
 package main
@@ -27,35 +28,25 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"exa-crawler/internal/oo"
+	"exa-crawler/internal/page"
 	"exa-crawler/internal/refsrc"
 	"exa-crawler/internal/sites"
 )
 
-// PollRecord is one poll of a reference for one site.
-type PollRecord struct {
-	Time   time.Time `json:"time"`
-	Site   string    `json:"site"`
-	Ref    string    `json:"ref"`
-	Items  int       `json:"items"`  // items for the site in the answer
-	Fresh  int       `json:"fresh"`  // items not seen in an earlier poll
-	Capped bool      `json:"capped"` // the answer hit the reference's cap: it may miss articles
-	Ms     int64     `json:"ms"`
-	Error  string    `json:"error"` // "" = ok
-}
+const (
+	pollEvery = 5 * time.Minute // each site's Google News search
+	pollGap   = 3 * time.Second // between two Google News requests
+	statEvery = 5 * time.Minute // snapshots
+)
 
 func main() {
 	sitesPath := flag.String("sites", "sites.yaml", "the crawler's site list")
 	dataDir := flag.String("data", "data", "the crawler's data directory: articles.jsonl and start.json are read, ref/ is written")
-	settle := flag.Duration("settle", 3*time.Hour, "judge an article this long after either side first had it")
-	refs := flag.String("refs", "gdelt,gnews", "references to poll")
-	gdeltEvery := flag.Duration("gdelt-every", 15*time.Minute, "GDELT poll interval per site")
-	gnewsEvery := flag.Duration("gnews-every", 5*time.Minute, "Google News poll interval per site")
 	flag.Parse()
 
 	var ship *oo.Shipper
@@ -66,14 +57,10 @@ func main() {
 		handler = oo.NewHandler(ship, "refwatch_logs", handler)
 	}
 	slog.SetDefault(slog.New(handler))
-	if ship != nil {
-		ship.Send("crawler_ref_compare", refsrc.SchemaRow(time.Now())) // every field in the schema from the start
-	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-
-	start, ok := waitStart(ctx, *dataDir)
+	runStart, ok := waitStart(ctx, *dataDir)
 	if !ok {
 		return
 	}
@@ -83,43 +70,17 @@ func main() {
 		os.Exit(1)
 	}
 
-	client := refsrc.NewClient()
-	var sources []refsrc.Source
-	for _, name := range strings.Split(*refs, ",") {
-		switch strings.TrimSpace(name) {
-		case "gdelt":
-			sources = append(sources, &refsrc.GDELT{Client: client, Every: *gdeltEvery})
-		case "gnews":
-			sources = append(sources, &refsrc.GNews{Client: client, Every: *gnewsEvery})
-		case "":
-		default:
-			slog.Error("unknown reference", "ref", name)
-			os.Exit(1)
-		}
-	}
-	res := map[string]time.Duration{}
-	for _, s := range sources {
-		res[s.Name()] = s.Resolution()
-	}
+	store := refsrc.NewStore()
+	itemsPath := filepath.Join(refDir, "gnews.jsonl")
+	n := readItems(itemsPath, store)
+	ours := &tailer{path: filepath.Join(*dataDir, "articles.jsonl")}
+	m := ours.read(store)
+	slog.Info("refwatch started", "run_start", runStart.UTC().Format(time.RFC3339), "gnews_items", n, "our_articles", m)
 
-	tr := refsrc.NewTracker(start, *settle, res)
-	statePath := filepath.Join(refDir, "state.json")
-	if err := tr.Load(statePath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		slog.Warn("ref state not loaded, starting fresh", "err", err)
-	}
-
-	// Our articles: everything in articles.jsonl now (before the first
-	// Prune, so restored judgements apply), then whatever is appended.
-	tail := &tailer{path: filepath.Join(*dataDir, "articles.jsonl"), keep: tr.Keep}
-	n := tail.read(tr)
-	slog.Info("refwatch started", "start", start.UTC().Format(time.RFC3339), "refs", *refs, "settle", settle.String(), "our_articles", n)
-
-	writeItem, closeItems := jsonlByRef(refDir)
+	writeItem, closeItems := jsonl[refsrc.Item](itemsPath)
 	defer closeItems()
-	writePoll, closePolls := jsonl[PollRecord](filepath.Join(refDir, "polls.jsonl"))
-	defer closePolls()
-	writeRow, closeRows := jsonl[refsrc.Row](filepath.Join(refDir, "compare.jsonl"))
-	defer closeRows()
+	writeStat, closeStats := jsonl[refsrc.Stats](filepath.Join(refDir, "stats.jsonl"))
+	defer closeStats()
 
 	var mu sync.Mutex
 	var current []sites.Site
@@ -138,128 +99,84 @@ func main() {
 	}
 
 	var wg sync.WaitGroup
-	for _, src := range sources {
-		wg.Go(func() {
-			poller{src: src, tr: tr, sites: siteList, onPoll: func(p PollRecord, fresh []refsrc.Item) {
-				writePoll(p)
-				for _, it := range fresh {
-					writeItem(it)
-				}
-				if ship != nil {
-					ship.SendAt("crawler_ref_polls", p.Time, p)
-					for _, it := range fresh {
-						ship.SendAt("crawler_reference", it.SeenAt, it)
-					}
-				}
-			}}.run(ctx)
-		})
-	}
+	wg.Go(func() { poll(ctx, store, siteList, writeItem) })
 
-	tick := time.NewTicker(time.Minute)
+	snapshot := func() {
+		ours.read(store)
+		now := time.Now()
+		store.Prune(now)
+		rows := 0
+		for _, s := range siteList() {
+			st, ok := store.Snapshot(s.Domain, now, runStart)
+			if !ok {
+				continue // too few Google News items: skipped
+			}
+			rows++
+			writeStat(st)
+			if ship != nil {
+				ship.SendAt("crawler_ref_stats", st.Time, st)
+			}
+		}
+		slog.Info("reference snapshot", "sites", rows)
+	}
+	snapshot() // gnews.jsonl holds hours of history: show it at once
+	tick := time.NewTicker(statEvery)
 	defer tick.Stop()
-	lastPrune := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
 			wg.Wait()
-			if err := tr.Save(statePath); err != nil {
-				slog.Error("save ref state", "err", err)
-			}
 			return
 		case <-tick.C:
-		}
-		tail.read(tr)
-		now := time.Now()
-		rows := tr.Finalise(now)
-		for _, r := range rows {
-			writeRow(r)
-			if ship != nil {
-				ship.SendAt("crawler_ref_compare", r.Time, r)
-			}
-		}
-		if now.Sub(lastPrune) > 30*time.Minute {
-			tr.Prune(now)
-			lastPrune = now
-		}
-		if err := tr.Save(statePath); err != nil {
-			slog.Error("save ref state", "err", err)
-		}
-		if len(rows) > 0 {
-			slog.Info("articles judged", "rows", len(rows))
+			snapshot()
 		}
 	}
 }
 
-// poller polls one reference, one site at a time: the site whose last poll
-// is oldest once its interval has passed, at least Gap apart, backing off
-// when the reference throttles.
-type poller struct {
-	src    refsrc.Source
-	tr     *refsrc.Tracker
-	sites  func() []sites.Site
-	onPoll func(PollRecord, []refsrc.Item)
-}
-
-func (p poller) run(ctx context.Context) {
+// poll searches Google News for each site in turn, every pollEvery per
+// site and pollGap apart, backing off when throttled.
+func poll(ctx context.Context, store *refsrc.Store, siteList func() []sites.Site, write func(refsrc.Item)) {
+	g := &refsrc.GNews{Client: refsrc.NewClient()}
 	last := map[string]time.Time{}
 	var backoff time.Duration
-	var prev time.Time
 	for {
-		wait := p.src.Gap() - time.Since(prev)
-		if backoff > 0 {
-			wait = backoff
-		}
-		if !sleep(ctx, max(wait, time.Second)) {
+		if !sleep(ctx, max(pollGap, backoff)) {
 			return
 		}
 		var due *sites.Site
-		for _, s := range p.sites() {
-			if time.Since(last[s.Domain]) < p.src.Interval() {
-				continue
-			}
-			if due == nil || last[s.Domain].Before(last[due.Domain]) {
+		for _, s := range siteList() {
+			if time.Since(last[s.Domain]) >= pollEvery && (due == nil || last[s.Domain].Before(last[due.Domain])) {
 				due = &s
 			}
 		}
 		if due == nil {
 			continue
 		}
-		prev = time.Now()
-		pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-		items, capped, err := p.src.Poll(pctx, *due)
+		pctx, cancel := context.WithTimeout(ctx, time.Minute)
+		items, err := g.Poll(pctx, *due)
 		cancel()
-		if ctx.Err() != nil {
-			return
-		}
 		now := time.Now()
-		rec := PollRecord{Time: now, Site: due.Domain, Ref: p.src.Name(), Items: len(items), Capped: capped, Ms: now.Sub(prev).Milliseconds()}
 		switch {
+		case ctx.Err() != nil:
+			return
 		case errors.Is(err, refsrc.ErrThrottled):
 			backoff = min(max(2*backoff, 30*time.Second), 10*time.Minute)
-			rec.Error = err.Error()
-			slog.Warn("reference throttled, backing off", "ref", p.src.Name(), "site", due.Domain, "for", backoff.String())
-			p.onPoll(rec, nil)
-			continue // the same site stays due
+			slog.Warn("google news throttled, backing off", "site", due.Domain, "for", backoff.String())
+			continue
 		case err != nil:
 			backoff = 0
-			rec.Error = err.Error()
-			slog.Warn("reference poll failed", "ref", p.src.Name(), "site", due.Domain, "err", err)
-			last[due.Domain] = now.Add(-p.src.Interval() + time.Minute) // retry in a minute
-			p.onPoll(rec, nil)
+			slog.Warn("google news poll failed", "site", due.Domain, "err", err)
+			last[due.Domain] = now.Add(time.Minute - pollEvery) // retry in a minute
 			continue
 		}
 		backoff = 0
-		// A poll after none (start, restart) or after a long gap sees items
-		// listed at an unknown time before it.
-		baseline := last[due.Domain].IsZero() || now.Sub(last[due.Domain]) > 2*p.src.Interval()
+		// The first poll of a site after a start (or a gap) lists items
+		// Google News got at an unknown time: no lead for those.
+		baseline := last[due.Domain].IsZero() || now.Sub(last[due.Domain]) > 2*pollEvery
 		last[due.Domain] = now
-		p.tr.Polled(p.src.Name(), due.Domain, now, p.src.Lookback())
-		fresh := p.tr.AddRef(items, now, baseline)
-		rec.Fresh = len(fresh)
-		if capped {
-			slog.Warn("reference answer capped: it may leave out articles", "ref", p.src.Name(), "site", due.Domain, "items", len(items))
+		for _, it := range store.AddItems(items, now, baseline) {
+			write(it)
 		}
-		p.onPoll(rec, fresh)
 	}
 }
 
@@ -278,14 +195,11 @@ func sleep(ctx context.Context, d time.Duration) bool {
 // write it on a fresh run.
 func waitStart(ctx context.Context, dir string) (time.Time, bool) {
 	for {
-		raw, err := os.ReadFile(filepath.Join(dir, "start.json"))
-		if err == nil {
-			var f struct {
-				Start time.Time `json:"start"`
-			}
-			if json.Unmarshal(raw, &f) == nil && !f.Start.IsZero() {
-				return f.Start, true
-			}
+		var f struct {
+			Start time.Time `json:"start"`
+		}
+		if raw, err := os.ReadFile(filepath.Join(dir, "start.json")); err == nil && json.Unmarshal(raw, &f) == nil && !f.Start.IsZero() {
+			return f.Start, true
 		}
 		slog.Info("waiting for the crawler's start.json", "dir", dir)
 		if !sleep(ctx, 10*time.Second) {
@@ -294,20 +208,39 @@ func waitStart(ctx context.Context, dir string) (time.Time, bool) {
 	}
 }
 
+// readItems restores the Google News items written by earlier runs, with
+// their first sightings.
+func readItems(path string, store *refsrc.Store) int {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	cut := time.Now().Add(-refsrc.Keep)
+	n := 0
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		var it refsrc.Item
+		// Older files hold items from before ParseGNews dropped non-headlines.
+		if json.Unmarshal(sc.Bytes(), &it) != nil || it.SeenAt.Before(cut) || !page.Headline(it.Title) {
+			continue
+		}
+		n += len(store.AddItems([]refsrc.Item{it}, it.SeenAt, it.Baseline))
+	}
+	return n
+}
+
 // tailer reads articles.jsonl incrementally. A file that shrank was
 // replaced: it is read again from the start.
 type tailer struct {
 	path string
-	keep time.Duration
 	off  int64
 }
 
-func (t *tailer) read(tr *refsrc.Tracker) int {
+func (t *tailer) read(store *refsrc.Store) int {
 	f, err := os.Open(t.path)
 	if err != nil {
-		if !errors.Is(err, os.ErrNotExist) {
-			slog.Warn("read articles", "err", err)
-		}
 		return 0
 	}
 	defer f.Close()
@@ -317,7 +250,7 @@ func (t *tailer) read(tr *refsrc.Tracker) int {
 	if _, err := f.Seek(t.off, io.SeekStart); err != nil {
 		return 0
 	}
-	cut := time.Now().Add(-t.keep)
+	cut := time.Now().Add(-refsrc.Keep)
 	r := bufio.NewReaderSize(f, 1<<20)
 	n := 0
 	for {
@@ -330,7 +263,7 @@ func (t *tailer) read(tr *refsrc.Tracker) int {
 		if json.Unmarshal(line, &o) != nil || o.DiscoveredAt.Before(cut) {
 			continue
 		}
-		tr.AddOurs(o)
+		store.AddOurs(o)
 		n++
 	}
 }
@@ -352,29 +285,4 @@ func jsonl[T any](path string) (write func(T), close func()) {
 			slog.Error("write", "path", path, "err", err)
 		}
 	}, func() { f.Close() }
-}
-
-// jsonlByRef writes each reference's items to ref/<ref>.jsonl.
-func jsonlByRef(dir string) (write func(refsrc.Item), close func()) {
-	var mu sync.Mutex
-	writers := map[string]func(refsrc.Item){}
-	var closers []func()
-	return func(it refsrc.Item) {
-			mu.Lock()
-			w := writers[it.Ref]
-			if w == nil {
-				var c func()
-				w, c = jsonl[refsrc.Item](filepath.Join(dir, it.Ref+".jsonl"))
-				writers[it.Ref] = w
-				closers = append(closers, c)
-			}
-			mu.Unlock()
-			w(it)
-		}, func() {
-			mu.Lock()
-			defer mu.Unlock()
-			for _, c := range closers {
-				c()
-			}
-		}
 }
