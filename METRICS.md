@@ -56,7 +56,10 @@ fetched too, with requests nothing new needs, and reported with
 | `social_*` | string | Open Graph and Twitter card tags (`social_og_title`, …) |
 | `class` | string | `new`, `resurfaced`, `unknown` or `future` (below) |
 | `published_at` | time | resolved publish time; **always set**: the fetch time when nothing usable was found (`published_source: fetched`) |
-| `delay_s` | float | `discovered_at − published_at` in seconds, **`new` only** |
+| `delay_s` | float | `discovered_at − published_at` in seconds, **`new` only**: the discovery part of the report latency |
+| `reported_at` | time | when the record was emitted: the article page fetched and parsed, the article delivered. Every record (added 2026-12-11) |
+| `report_delay_s` | float | `reported_at − published_at` in seconds, **`new` only**: **the headline number**, publication → report. `= delay_s + queue_wait_s` |
+| `queue_wait_s` | float | `reported_at − discovered_at`: waiting in the article fetch queue plus the fetch. `new` only |
 | `source_prev_seen` | time | the finding source's previous good answer (links, or 304 unchanged), which did not list the link yet: the link appeared after it. Absent for the first answer after the source's baseline (and for links found just after a deploy that predates this field) |
 | `poll_gap_s` | float | `discovered_at − source_prev_seen`: **the most our polling can have added** to the delay (about half of it on average). `new` only, when `source_prev_seen` is set (see *Discovery delay*) |
 | `site_lag_s` | float | `delay_s − poll_gap_s`, at least 0: **the least the site took** to list the article on that source after publishing it. Same conditions |
@@ -259,6 +262,19 @@ likely waiting *and* show up first; a source that always trails keeps only its
 exploration polls, and wins polls back if the site changes. Article fetches
 and the startup backlog share the budget with polls as before.
 
+### Report latency
+What counts is how soon after the site publishes an article the crawler
+delivers it: `report_delay_s = reported_at − published_at`, `new` articles
+only, added 2026-12-11. It has three parts, each with its own fix:
+
+    report_delay_s = site lag + poll gap + queue wait
+                     └──── delay_s ────┘
+    site lag     the site lists the article late        → a faster source
+    poll gap     time since the source's previous poll  → more budget on it
+    queue wait   URL found → article reported            → fetch queue order / budget
+
+Records written before 2026-12-11 ~03:00 UTC have no `report_delay_s`.
+
 ### Discovery delay
 `delay_s = discovered_at − published_at`, for `new` articles only, reported as
 p50 / p90 (`approx_percentile_cont`). Small negatives (a few seconds) are clock
@@ -285,7 +301,7 @@ so it does not narrow the window; a 304 does (the source was unchanged then).
 When the article was published inside the gap, `site_lag_s` is 0 and the
 whole delay is attributed to polling, an upper bound.
 
-How to read it, per site (*Discovery latency per site*, p50 of each):
+How to read it, per site (*Report latency per site*, p50 of each):
 - **site lag ≫ poll gap**: the source lists articles late. More budget will
   not help; a faster source will (see LATENCY_FINDINGS.md).
 - **poll gap ≈ delay**: the site is budget-bound; more budget, or more of it
@@ -378,12 +394,13 @@ deploy (the `provision` service in `docker-compose.yml`). Edits made in the UI
 are overwritten on the next deploy; put changes in the code. Default range: the
 last 3 hours; refresh every 60 s.
 
-**Latency is the headline metric.** On the dashboards, *discovery latency* means
-the discovery delay (`delay_s`, publication → discovery, `new` articles; see
-*Discovery delay*), always shown in **minutes** with one decimal. Every board
-opens with it: as tiles (p50, and *Polling delay p50 (s)*: the crawler's own
-part, the median `poll_gap_s`), as a per-site number (*Discovery latency per
-site*) and as a per-site plot (*Discovery latency p50 per site*, 5-min buckets).
+**Latency is the headline metric.** On the dashboards, *report latency* means
+publication → report (`report_delay_s`, `new` articles; see *Report latency*),
+always shown in **minutes** with one decimal. Every board opens with it: as
+tiles (p50, and the crawler's own parts: *Queue wait p50 (s)*, the median
+`queue_wait_s`, and *Polling delay p50 (s)*, the median `poll_gap_s`), as a
+per-site number with the full split (*Report latency per site*) and as a
+per-site plot (*Report latency p50 per site*, 5-min buckets, log scale).
 p90 and late % are in the per-site tables: a few articles a site lists hours
 late (old stories moved onto the homepage, a sitemap found late) dominate them,
 while the median and the polling delay show how fast the crawler is.
@@ -391,11 +408,11 @@ HTTP round-trip time is called *response time* (`ms`) so the two are not confuse
 
 **Crawler · Workers** (newest run only, refresh 30 s): start here
 - Tiles: healthy workers · workers running · new articles discovered · startup
-  articles (not new) · requests sent · latency p50 (min) · polling delay p50 (s).
-- *Discovery latency per site*: new articles, latency p50 / p90 (min), late %, poll gap p50 and site lag p50 (min, see *Discovery delay*), polling delay p50 (s);
-  worst site first · *Discovery latency p50 per site (min)*: one line per site.
+  articles (not new) · requests sent · report latency p50 (min) · queue wait p50 (s) · polling delay p50 (s).
+- *Report latency per site*: new articles, report latency p50 / p90 (min), late %, poll gap p50, site lag p50 and queue wait p50 (min, see *Report latency*);
+  worst site first · *Report latency p50 per site (min)*: one line per site, log scale.
 - *Workers*: one row per site: health (OK / STARTING / UNHEALTHY / STOPPED) and reason, phase,
-  rpm limit, requests sent, budget % (last 2 min), new articles, latency p50 (min),
+  rpm limit, requests sent, budget % (last 2 min), new articles, report latency p50 (min),
   polling delay p50 (s), startup (not new).
 - *Articles reported, by class* (10-min buckets) · *Requests sent per minute*.
 
@@ -406,9 +423,9 @@ Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
 
 **Crawler · Overview** (all sites)
 - Health: tile *Healthy workers (now)*, table *Worker health (now)* (health + reason per site), chart *Healthy workers over time*.
-- Tiles: new articles · latency p50 (min) · polling delay p50 (s) · requests · non-200 %.
-- *Discovery latency per site* and *Discovery latency p50 per site (min)*: as on Workers.
-- *Discovery per site*: new / resurfaced / unknown / future, latency p50/p90 (min), % with
+- Tiles: new articles · report latency p50 (min) · queue wait p50 (s) · polling delay p50 (s) · requests · non-200 %.
+- *Report latency per site* and *Report latency p50 per site (min)*: as on Workers.
+- *Discovery per site*: new / resurfaced / unknown / future, report latency p50/p90 (min), % with
   publish time. Read: lots of `resurfaced` and few `new` = the homepage rotates
   old stories; that is not discovery.
 - *Best source per site (now)*: the source each site counts on, sources active / found, discovery requests.
@@ -426,8 +443,8 @@ Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
 ![Healthy workers over time](docs/img/overview-health-over-time.png)
 
 **Crawler · Site** (pick the site at the top)
-- Tiles: latency p50 (min) · polling delay p50 (s) · new articles · latency p90 (min).
-- *Discovery latency (min)*: p50 / p90, 5-min buckets, full width.
+- Tiles: report latency p50 (min) · polling delay p50 (s) · queue wait p50 (s) · new articles · report latency p90 (min).
+- *Report latency (min)*: p50 / p90, 5-min buckets, log scale, full width.
 - Health: *Health (now)* (OK / STARTING / UNHEALTHY / STOPPED + reason), *Healthy (1 = ok)* per minute; health changes are listed in *Warnings, errors and health changes*.
 - *Sources (now)*: every source with kind, state, how it was found, first share, lead, lag,
   first / later finds, new/h, budget %, polls, 304 %; BEST marks the one it counts on.
@@ -436,7 +453,7 @@ Screenshots in this section are from the live run on 11 Dec 2026, last 3 h
 - *Requests by kind*, *Status codes*, *HTTP response time (ms)*.
 - *Articles by class*.
 - *Article backlog*, *Homepage poll interval*, *Budget utilisation %*.
-- *Latest new articles* (with latency in min) and *Warnings, errors and health changes*.
+- *Latest new articles* (report latency, discovery and queue wait in min) and *Warnings, errors and health changes*.
 
 Shown for chosun.com:
 

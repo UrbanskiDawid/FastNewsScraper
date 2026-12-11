@@ -52,11 +52,20 @@ type Record struct {
 	SourcePrevSeen time.Time `json:"source_prev_seen,omitzero"`
 	PollGapS       *float64  `json:"poll_gap_s,omitempty"`
 	SiteLagS       *float64  `json:"site_lag_s,omitempty"`
-	HasPublished   bool      `json:"has_published"`
-	HasCanonical   bool      `json:"has_canonical"`
-	HasOG          bool      `json:"has_og"`
-	HasText        bool      `json:"has_text"`           // main text found (page.MainText)
-	TextLen        int       `json:"text_len,omitempty"` // its length in characters
+	// ReportedAt is when the record was emitted (the article page fetched
+	// and parsed): the moment the crawler delivers the article. For new
+	// articles ReportDelayS = reported − published, the number that matters
+	// (published → reported), and QueueWaitS = reported − discovered, the
+	// part spent waiting for and doing the article fetch:
+	//   report_delay_s = delay_s + queue_wait_s
+	ReportedAt   time.Time `json:"reported_at,omitzero"`
+	ReportDelayS *float64  `json:"report_delay_s,omitempty"`
+	QueueWaitS   *float64  `json:"queue_wait_s,omitempty"`
+	HasPublished bool      `json:"has_published"`
+	HasCanonical bool      `json:"has_canonical"`
+	HasOG        bool      `json:"has_og"`
+	HasText      bool      `json:"has_text"`           // main text found (page.MainText)
+	TextLen      int       `json:"text_len,omitempty"` // its length in characters
 	// Late: a new article found more than measure.LateAfter after it was
 	// published (coverage signal, see METRICS.md).
 	Late bool `json:"late"`
@@ -556,7 +565,20 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 		r.Class, r.DelayS, r.PollGapS, r.SiteLagS, r.Late, r.DuplicateOf = measure.ClassDuplicate, nil, nil, nil, false, dup.URL
 	}
 	w.classes[r.Class]++
+	reported(&r, time.Now())
 	w.cfg.Emit(r)
+}
+
+// reported stamps r with the time it is delivered and, for a new article,
+// the full delay published → reported and the queue wait inside it.
+func reported(r *Record, now time.Time) {
+	r.ReportedAt = now
+	if r.Class != measure.ClassNew || r.DelayS == nil {
+		return
+	}
+	wait := max(now.Sub(r.DiscoveredAt).Seconds(), 0)
+	total := *r.DelayS + wait
+	r.QueueWaitS, r.ReportDelayS = &wait, &total
 }
 
 // skipWarnShare is the share of a site's links that, once skipped by the
