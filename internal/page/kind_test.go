@@ -83,7 +83,7 @@ func TestClassify(t *testing.T) {
 			Evidence{Anchor: "Far South Side Chicago news and more"}, KindNotArticle},
 	}
 	for _, c := range cases {
-		a := ParseArticle([]byte(c.html), "text/html; charset=utf-8")
+		a, _ := ParseArticleTimed([]byte(c.html), "text/html; charset=utf-8")
 		if got, props := Classify(a, c.ev); got != c.want {
 			t.Errorf("%s: got %s %v, want %s", c.name, got, props, c.want)
 		}
@@ -91,7 +91,7 @@ func TestClassify(t *testing.T) {
 }
 
 func TestParseArticleShape(t *testing.T) {
-	a := ParseArticle([]byte(`<html><head><script type="application/ld+json">[{"@type":"WebPage"},{"@type":["NewsArticle","Article"]}]</script></head>
+	a, _ := ParseArticleTimed([]byte(`<html><head><script type="application/ld+json">[{"@type":"WebPage"},{"@type":["NewsArticle","Article"]}]</script></head>
 		<body><nav><a href="/">Home</a> <a href="/x">A very long link text that is not body text at all, no matter how long</a></nav>
 		<h1> The <b>headline</b> </h1><p class="byline">By Someone, Dec 10, 2026</p>
 		<p>Twelve words of body text that are long enough to count as a block of text here.</p></body></html>`), "text/html")

@@ -117,7 +117,7 @@ func TestResolvePublished(t *testing.T) {
 		{"nothing at all: fallback", "https://example.com/story-a-b-c", `<html><body>hi</body></html>`, com, "", SrcFetched},
 	}
 	for _, c := range cases {
-		a := page.ParseArticle([]byte(c.html), "text/html; charset=utf-8")
+		a, _ := page.ParseArticleTimed([]byte(c.html), "text/html; charset=utf-8")
 		p, why := ResolvePublished(a.Dates, a.Locale, c.url, fetched, c.site)
 		got := ""
 		if p.Real() {
@@ -132,7 +132,7 @@ func TestResolvePublished(t *testing.T) {
 }
 
 func TestResolveRejectsZonelessWithReason(t *testing.T) {
-	a := page.ParseArticle([]byte(`<meta name="pubdate" content="2026-12-10 08:00:00">`), "")
+	a, _ := page.ParseArticleTimed([]byte(`<meta name="pubdate" content="2026-12-10 08:00:00">`), "")
 	_, why := ResolvePublished(a.Dates, a.Locale, "https://example.com/x", time.Now(), sites.Site{Domain: "example.com"})
 	if !strings.Contains(why, "no zone") {
 		t.Errorf("why = %q", why)

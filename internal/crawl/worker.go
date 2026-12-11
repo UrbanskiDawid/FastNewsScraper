@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"exa-crawler/internal/fetch"
 	"exa-crawler/internal/measure"
@@ -32,7 +31,6 @@ type Record struct {
 	// others (Google News) show (udn, bbc).
 	SourceTitle  string    `json:"source_title,omitempty"`
 	Headline     string    `json:"headline,omitempty"`
-	SeenBy       int       `json:"seen_by"`  // how many sources had shown the link by the time it was fetched
 	Baseline     bool      `json:"baseline"` // on the first poll: existed before the run; reported (class startup), does not count
 	DiscoveredAt time.Time `json:"discovered_at"`
 	FetchedAt    time.Time `json:"fetched_at,omitzero"`
@@ -47,8 +45,8 @@ type Record struct {
 	Class           string    `json:"class"`
 	PublishedAt     time.Time `json:"published_at,omitzero"`
 	PublishedSource string    `json:"published_source,omitempty"`
-	PublishedDay    bool      `json:"published_day,omitempty"`  // only the day is known
 	PublishedZone   string    `json:"published_zone,omitempty"` // the value had no zone: page, tz, locale or tld supplied it
+	PublishedDay    bool      `json:"-"`                        // only the day is known: measure.Classify reads it (not emitted)
 	DelayS          *float64  `json:"delay_s,omitempty"`
 	// The delay split (new only, when the source had answered before):
 	// SourcePrevSeen is the source's previous good answer, which did not
@@ -79,35 +77,24 @@ type Record struct {
 	// HTML pass: title, description, canonical, social tags, date
 	// candidates), TextMS (main text), ClassifyMS (article or not),
 	// PublishedMS (resolving the publish time), DedupeMS.
-	DequeuedAt  time.Time `json:"dequeued_at,omitzero"`
-	QueueS      *float64  `json:"queue_s,omitempty"`
-	BudgetWaitS *float64  `json:"budget_wait_s,omitempty"`
-	FetchS      *float64  `json:"fetch_s,omitempty"`
-	ProcessS    *float64  `json:"process_s,omitempty"`
-	ParseMS     *float64  `json:"parse_ms,omitempty"`
-	TextMS      *float64  `json:"text_ms,omitempty"`
-	ClassifyMS  *float64  `json:"classify_ms,omitempty"`
-	PublishedMS *float64  `json:"published_ms,omitempty"`
-	DedupeMS    *float64  `json:"dedupe_ms,omitempty"`
-	Hops        int       `json:"hops"`               // redirect hops of the article fetch
-	Attempts    int       `json:"attempts,omitempty"` // fetch attempts (more than 1 after a challenge)
-	// SourceFirstRead: found on the finding source's first read (a source
-	// found late): no poll gap, so the latency is not split into parts.
-	SourceFirstRead bool `json:"source_first_read,omitempty"`
-	HasPublished    bool `json:"has_published"`
-	HasCanonical    bool `json:"has_canonical"`
-	HasOG           bool `json:"has_og"`
-	HasText         bool `json:"has_text"`           // main text found (page.MainText)
-	TextLen         int  `json:"text_len,omitempty"` // its length in characters
+	DequeuedAt   time.Time `json:"dequeued_at,omitzero"`
+	QueueS       *float64  `json:"queue_s,omitempty"`
+	BudgetWaitS  *float64  `json:"budget_wait_s,omitempty"`
+	FetchS       *float64  `json:"fetch_s,omitempty"`
+	ProcessS     *float64  `json:"process_s,omitempty"`
+	ParseMS      *float64  `json:"parse_ms,omitempty"`
+	TextMS       *float64  `json:"text_ms,omitempty"`
+	ClassifyMS   *float64  `json:"classify_ms,omitempty"`
+	PublishedMS  *float64  `json:"published_ms,omitempty"`
+	DedupeMS     *float64  `json:"dedupe_ms,omitempty"`
+	Hops         int       `json:"hops"` // redirect hops of the article fetch
+	HasPublished bool      `json:"has_published"`
 	// Late: a new article found more than measure.LateAfter after it was
 	// published (coverage signal, see METRICS.md).
 	Late bool `json:"late"`
-	// Kind is page.Classify's verdict (article or not_article), Props the
-	// article properties it found, Template the URL's page.Template.
-	// Absent when the fetch failed.
-	Kind     page.Kind `json:"kind,omitempty"`
-	Props    []string  `json:"props,omitempty"`
-	Template string    `json:"template,omitempty"`
+	// Kind is page.Classify's verdict (article or not_article); absent when
+	// the fetch failed.
+	Kind page.Kind `json:"kind,omitempty"`
 	// DuplicateOf is set for class duplicate: the URL the article was first
 	// fetched under (see dedupe.go).
 	DuplicateOf string `json:"duplicate_of,omitempty"`
@@ -117,40 +104,22 @@ type Record struct {
 // crawler_site_stats, see METRICS.md): the state that per-request and
 // per-article records cannot show.
 type SiteStats struct {
-	Time            time.Time `json:"time"`
-	Site            string    `json:"site"`
-	Phase           string    `json:"phase"`
-	RPMLimit        int       `json:"rpm_limit"`
-	BudgetUsed      int64     `json:"budget_used_total"` // requests since the run started
-	RequestsLastMin int       `json:"requests_last_min"` // requests in the last 60s
-	BudgetUtilPct   float64   `json:"budget_util_pct"`   // requests_last_min / allowed per minute (60 in setup, rpm after)
-	QueueLen        int       `json:"queue_len"`         // new articles found but not fetched yet
+	Time          time.Time `json:"time"`
+	Site          string    `json:"site"`
+	Phase         string    `json:"phase"`
+	RPMLimit      int       `json:"rpm_limit"`
+	BudgetUsed    int64     `json:"budget_used_total"` // requests since the run started
+	BudgetUtilPct float64   `json:"budget_util_pct"`   // requests in the last 60s / allowed per minute (60 in setup, rpm after)
+	QueueLen      int       `json:"queue_len"`         // new articles found but not fetched yet
 	// QueueOldestS: seconds the oldest queued new article has waited since
 	// discovery (0 = queue empty). Rising while queue_len rises = the
 	// article fetches cannot keep up (starvation): an early warning.
 	QueueOldestS      float64 `json:"queue_oldest_s"`
-	BacklogLen        int     `json:"backlog_len"`          // startup articles not fetched yet
-	SeenURLs          int     `json:"seen_urls"`            // article URLs known (baseline included)
-	HomePolls         int     `json:"home_polls"`           // successful homepage polls
-	NewLinks          int     `json:"new_links_total"`      // article links found after the baseline
-	SkippedLinks      int     `json:"skipped_links_total"`  // links not fetched: their URL template only ever showed non-articles (Learner)
-	BlockedTemplates  int     `json:"blocked_templates"`    // URL templates blocked by the Learner now
 	HomePollIntervalS float64 `json:"home_poll_interval_s"` // EWMA of seconds between homepage polls: the floor on discovery delay
-	HomeErrorsInRow   int     `json:"home_errors_in_row"`   // consecutive failed homepage polls (0 = healthy)
-	ChallengesInRow   int     `json:"challenges_in_row"`    // consecutive challenge / rate-limit answers (0 = none)
-	BackoffS          float64 `json:"backoff_s"`            // seconds left in the current cool-off (0 = none)
 	Healthy           bool    `json:"healthy"`              // health_state == ok
 	HealthState       string  `json:"health_state"`         // ok, starting or unhealthy (see Worker.health)
 	HealthReason      string  `json:"health_reason"`        // "ok", or why not
-	HomeURL           string  `json:"home_url"`
-	ArticlesNew       int     `json:"articles_new"`
-	ArticlesResurf    int     `json:"articles_resurfaced"`
-	ArticlesUnknown   int     `json:"articles_unknown"`
-	ArticlesFuture    int     `json:"articles_future"`
-	ArticlesStartup   int     `json:"articles_startup"`   // class startup: on the homepage when the run began
-	ArticlesDuplicate int     `json:"articles_duplicate"` // class duplicate: fetched, then found to be an article already fetched
-	DuplicatesTotal   int     `json:"duplicates_total"`   // links recognised as an article already fetched, fetched or not
-	SourcesActive     int     `json:"sources_active"`     // sources polled by score (dropped ones excluded)
+	SourcesActive     int     `json:"sources_active"`       // sources polled by score (dropped ones excluded)
 	SourcesTotal      int     `json:"sources_total"`
 	BestSource        string  `json:"best_source"`      // the source that shows articles first most often (empty until known)
 	BestSourceKind    string  `json:"best_source_kind"` // its kind
@@ -213,7 +182,6 @@ type Worker struct {
 	// noiseQuery counts, per URL template, query variants found to be an
 	// article already fetched without the query (dedupe.go).
 	noiseQuery map[string]int
-	duplicates int
 	srcs       []*Source // every source; srcs[0] is the homepage
 	homeSrc    *Source
 	disc       *discovery // nil: discovery off
@@ -238,10 +206,8 @@ type Worker struct {
 	newLinks     int
 	skipped      int
 	skipWarned   bool
-	homeErrs     int
 	lastPoll     time.Time
 	pollInterval float64 // EWMA, seconds
-	classes      map[string]int
 	lastStats    time.Time
 
 	// "no articles" alarms (see checkArticles)
@@ -314,7 +280,6 @@ func newWorker(s sites.Site, cfg Config) *Worker {
 		articles:   map[string]articleRef{},
 		noiseQuery: map[string]int{},
 		learn:      NewLearner(),
-		classes:    map[string]int{},
 
 		homeProblem:  "no homepage poll yet",
 		healthState:  HealthUnhealthy,
@@ -459,7 +424,6 @@ func (w *Worker) pollHome(ctx context.Context) {
 		return
 	}
 	now := time.Now()
-	w.homeSrc.cost(costMS(resp, now.Sub(start)))
 	if !w.lastPoll.IsZero() {
 		gap := now.Sub(w.lastPoll).Seconds()
 		if w.pollInterval == 0 {
@@ -472,13 +436,11 @@ func (w *Worker) pollHome(ctx context.Context) {
 	// Also on failed polls: a site stuck behind a bot wall finds nothing either.
 	defer func() { w.checkStale(now); w.updateHealth(now) }()
 	if why, challenged := w.observe(resp, err, true, now); challenged {
-		w.homeErrs++
 		w.homeProblem = "challenged" // the health reason comes from the streak (see health)
 		w.homeSrc.fail(w.site.Domain, "challenged: "+why)
 		return
 	}
 	if err != nil || resp.Status != 200 {
-		w.homeErrs++
 		if err != nil {
 			w.homeSrc.fail(w.site.Domain, err.Error())
 		} else {
@@ -512,7 +474,6 @@ func (w *Worker) pollHome(ctx context.Context) {
 		return
 	}
 	w.homeOK = true
-	w.homeErrs = 0
 	w.homeSrc.ok(w.site.Domain)
 	baseline := w.polls == 0
 	w.polls++
@@ -557,10 +518,7 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 	dequeued := time.Now()
 	r := Record{Site: w.site.Domain, URL: p.url, Source: p.source, SourceKind: p.sourceKind, SourceTitle: p.anchor,
 		Baseline: p.baseline, DiscoveredAt: p.discoveredAt, SourcePrevSeen: p.prevSeen,
-		DequeuedAt: dequeued, Attempts: p.challenged + 1, SourceFirstRead: p.firstRead}
-	if sg := w.seen[page.Key(p.url)]; sg != nil {
-		r.SeenBy = sg.sources
-	}
+		DequeuedAt: dequeued}
 	if w.learn.Skip(p.url, p.anchor) {
 		w.skip(p.url) // queued before its template was learned
 		return
@@ -604,9 +562,8 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 			r.Article, pt = page.ParseArticleTimed(resp.Body, resp.Header.Get("Content-Type"))
 			r.Headline = r.Article.H1
 			t.parse, t.text = &pt.ParseMS, &pt.TextMS
-			r.Template = page.Template(p.url)
 			start := time.Now()
-			r.Kind, r.Props = w.learn.Classify(p.url, r.Article, page.Evidence{Anchor: p.anchor, URLDated: measure.URLDated(p.url)})
+			r.Kind, _ = w.learn.Classify(p.url, r.Article, page.Evidence{Anchor: p.anchor, URLDated: measure.URLDated(p.url)})
 			t.classify = since(start)
 		}
 	}
@@ -628,7 +585,6 @@ func (w *Worker) fetchArticle(ctx context.Context, p pending) {
 		w.markDuplicate(p.url, dup)
 		r.Class, r.DelayS, r.PollGapS, r.SiteLagS, r.Late, r.DuplicateOf = measure.ClassDuplicate, nil, nil, nil, false, dup.URL
 	}
-	w.classes[r.Class]++
 	reported(&r, t, time.Now())
 	w.cfg.Emit(r)
 }
@@ -729,16 +685,7 @@ func (w *Worker) derive(r *Record) {
 		}
 	}
 	r.HasPublished = r.PublishedSource != "" && r.PublishedSource != measure.SrcFetched
-	r.HasCanonical = r.Canonical != ""
-	r.TextLen = utf8.RuneCountInString(r.Text)
-	r.HasText = r.TextLen > 0
 	r.Late = class == measure.ClassNew && delay > measure.LateAfter
-	for k := range r.Social {
-		if strings.HasPrefix(k, "og:") {
-			r.HasOG = true
-			break
-		}
-	}
 }
 
 // Health states (SiteStats.HealthState).
@@ -847,30 +794,12 @@ func (w *Worker) maybeStats() {
 		Phase:             w.budget.Phase(now),
 		RPMLimit:          w.budget.RPM(),
 		BudgetUsed:        w.budget.Used(),
-		RequestsLastMin:   w.budget.LastMinute(now),
 		QueueLen:          len(w.queue),
 		QueueOldestS:      oldestWait(w.queue, now),
-		BacklogLen:        len(w.backlog),
-		SeenURLs:          len(w.seen),
-		HomePolls:         w.polls,
-		NewLinks:          w.newLinks,
-		SkippedLinks:      w.skipped,
-		BlockedTemplates:  w.learn.BlockedTemplates(),
 		HomePollIntervalS: w.pollInterval,
-		HomeErrorsInRow:   w.homeErrs,
-		ChallengesInRow:   w.strikes,
-		BackoffS:          max(0, w.budget.CoolingUntil().Sub(now).Seconds()),
 		Healthy:           w.healthState == HealthOK,
 		HealthState:       w.healthState,
 		HealthReason:      w.healthReason,
-		HomeURL:           w.home,
-		ArticlesNew:       w.classes[measure.ClassNew],
-		ArticlesResurf:    w.classes[measure.ClassResurfaced],
-		ArticlesUnknown:   w.classes[measure.ClassUnknown],
-		ArticlesFuture:    w.classes[measure.ClassFuture],
-		ArticlesStartup:   w.classes[measure.ClassStartup],
-		ArticlesDuplicate: w.classes[measure.ClassDuplicate],
-		DuplicatesTotal:   w.duplicates,
 		SourcesTotal:      len(w.srcs),
 	}
 	for _, src := range w.srcs {
@@ -897,7 +826,7 @@ func (w *Worker) maybeStats() {
 		allowed = 60
 	}
 	if allowed > 0 {
-		s.BudgetUtilPct = 100 * float64(s.RequestsLastMin) / allowed
+		s.BudgetUtilPct = 100 * float64(w.budget.LastMinute(now)) / allowed
 	}
 	w.cfg.Stats(s)
 }

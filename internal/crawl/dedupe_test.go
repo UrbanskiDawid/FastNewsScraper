@@ -76,9 +76,6 @@ func TestDuplicateQueryVariantThenCanonicalNeedsNoRequest(t *testing.T) {
 	if got := classes(*out); len(got) != 1 || got[0] != measure.ClassNew {
 		t.Fatalf("classes = %v, want [new]", got)
 	}
-	if w.duplicates != 1 {
-		t.Fatalf("duplicates = %d", w.duplicates)
-	}
 }
 
 func TestDuplicateRedirectAlias(t *testing.T) {
@@ -169,9 +166,6 @@ func TestQueryNoiseIsLearnedPerTemplate(t *testing.T) {
 	fetchAll(w, page(3)+"?from=home")
 	if len(s.gets) != n {
 		t.Fatalf("a variant on a learned template should need no request: %v", s.gets[n:])
-	}
-	if w.duplicates != 3 {
-		t.Fatalf("duplicates = %d, want 3", w.duplicates)
 	}
 }
 

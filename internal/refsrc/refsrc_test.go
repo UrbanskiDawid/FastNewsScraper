@@ -81,7 +81,11 @@ func TestQueryURL(t *testing.T) {
 // The client must never reach a crawled site: its budget would be spent
 // behind the crawler's back.
 func TestClientRefusesCrawledSites(t *testing.T) {
-	cfg, err := sites.Load("../../sites.yaml")
+	raw, err := os.ReadFile("../../sites.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := sites.Parse(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

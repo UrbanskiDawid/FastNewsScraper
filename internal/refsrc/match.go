@@ -234,18 +234,6 @@ func titleTail(title string) string {
 	return NormTitle(strings.Join(w[len(w)-tailWords:], " "))
 }
 
-// Sites lists the sites that have Google News items.
-func (s *Store) Sites() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []string
-	for site := range s.items {
-		out = append(out, site)
-	}
-	sort.Strings(out)
-	return out
-}
-
 // Prune forgets what is older than Keep.
 func (s *Store) Prune(now time.Time) {
 	s.mu.Lock()

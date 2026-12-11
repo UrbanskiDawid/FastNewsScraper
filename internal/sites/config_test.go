@@ -38,7 +38,11 @@ func TestParseErrors(t *testing.T) {
 }
 
 func TestRepoSitesYAML(t *testing.T) {
-	c, err := Load("../../sites.yaml")
+	raw, err := os.ReadFile("../../sites.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Parse(raw)
 	if err != nil {
 		t.Fatal(err)
 	}

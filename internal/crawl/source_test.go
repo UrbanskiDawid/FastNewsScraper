@@ -61,8 +61,8 @@ func TestBaselineDatedAfterStartIsNew(t *testing.T) {
 		t.Fatalf("queued %d: %+v", n, w.queue)
 	}
 	// An old item that appears later is stale, not new.
-	if n := w.ingest(feed, append(items, found{url: "https://example.com/a/4", published: start.Add(-3 * time.Hour)}), time.Now()); n != 0 || feed.Stale != 1 {
-		t.Fatalf("queued %d, stale %d", n, feed.Stale)
+	if n := w.ingest(feed, append(items, found{url: "https://example.com/a/4", published: start.Add(-3 * time.Hour)}), time.Now()); n != 0 {
+		t.Fatalf("queued %d, want 0: the item is dated before the run", n)
 	}
 }
 

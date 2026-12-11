@@ -4,7 +4,6 @@ package sites
 import (
 	"bytes"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 	_ "time/tzdata" // zones without relying on the image's tzdata
@@ -78,15 +77,6 @@ type file struct {
 // Config is a parsed, validated sites.yaml.
 type Config struct {
 	Sites []Site
-}
-
-// Load reads and validates the config at path.
-func Load(path string) (*Config, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	return Parse(raw)
 }
 
 // Parse validates raw YAML. Domains are normalised (lower case, no scheme,

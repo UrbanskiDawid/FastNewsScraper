@@ -88,7 +88,8 @@ type Timing struct {
 	TextMS float64
 }
 
-// ParseArticleTimed is ParseArticle that also reports how long each pass took.
+// ParseArticleTimed reads the metadata, every date and the main text from an
+// article page, and reports how long each pass took.
 func ParseArticleTimed(body []byte, contentType string) (Article, Timing) {
 	var t Timing
 	start := time.Now()
@@ -102,13 +103,6 @@ func ParseArticleTimed(body []byte, contentType string) (Article, Timing) {
 
 // Millis is d in milliseconds, with sub-millisecond precision.
 func Millis(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
-
-// ParseArticle reads the metadata, every date and the main text from an
-// article page.
-func ParseArticle(body []byte, contentType string) Article {
-	a, _ := ParseArticleTimed(body, contentType)
-	return a
-}
 
 // parseHead reads the metadata and every date from an article page.
 func parseHead(body []byte, contentType string) Article {

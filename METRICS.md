@@ -46,7 +46,6 @@ fetched too, with requests nothing new needs, and reported with
 | `source` | string | the source (homepage, feed or sitemap) that showed the link **first** |
 | `source_kind` | string | its kind: `home`, `feed`, `sitemap` (`section` before section pages were dropped) |
 | `source_title` | string | the title that source gave the link: link text, feed item title, sitemap `news:title` |
-| `seen_by` | int | how many sources had shown the link by the time it was fetched |
 | `discovered_at` | time | **when the link was first seen**: the discovery time |
 | `fetched_at`, `status`, `error` | | the article fetch |
 | `canonical`, `title`, `description` | string | from `<head>` |
@@ -54,7 +53,6 @@ fetched too, with requests nothing new needs, and reported with
 | `published`, `modified` | string | publish/modify time exactly as the page (or URL) writes it |
 | `published_source` | string | where `published_at` came from (see *Publish time* below): `jsonld`, `meta`, `feed` (the time the feed or sitemap gave for the link, used when the page's own structured data has none), `time_pub`, `url`, `time`, `text`, `url_day`, `modified`, or `fetched` = fallback |
 | `published_zone` | string | set when the value had no zone: where the zone came from (`page`, `tz`, `locale`, `tld`) |
-| `published_day` | bool | only the day is known (`url_day`, or a bare date); `published_at` is that day's start |
 | `social_*` | string | Open Graph and Twitter card tags (`social_og_title`, …) |
 | `class` | string | `new`, `resurfaced`, `unknown` or `future` (below) |
 | `published_at` | time | resolved publish time; **always set**: the fetch time when nothing usable was found (`published_source: fetched`) |
@@ -69,23 +67,19 @@ fetched too, with requests nothing new needs, and reported with
 | `process_s` | float | `reported_at − fetched_at`: our processing. For new articles `queue_wait_s = queue_s + budget_wait_s + fetch_s + process_s` exactly |
 | `parse_ms` | float | one HTML pass: title, description, canonical, social tags (Open Graph, Twitter) and every date candidate (one pass, so timed together) |
 | `text_ms`, `classify_ms`, `published_ms`, `dedupe_ms` | float | main text extraction; article / not-article classification; choosing the publish time from the candidates (the timestamp); duplicate check |
-| `hops`, `attempts` | int | redirect hops of the article fetch; fetch attempts (> 1 after a challenge) |
-| `source_first_read` | bool | found on the finding source's first read (a source found late): no `poll_gap_s`, so its latency is not split into parts |
+| `hops` | int | redirect hops of the article fetch |
 | `source_prev_seen` | time | the finding source's previous good answer (links, or 304 unchanged), which did not list the link yet: the link appeared after it. Absent for the first answer after the source's baseline (and for links found just after a deploy that predates this field) |
 | `poll_gap_s` | float | `discovered_at − source_prev_seen`: **the most our polling can have added** to the delay (about half of it on average). `new` only, when `source_prev_seen` is set (see *Discovery delay*) |
 | `site_lag_s` | float | `delay_s − poll_gap_s`, at least 0: **the least the site took** to list the article on that source after publishing it. Same conditions |
-| `has_published`, `has_canonical`, `has_og` | bool | metadata coverage (`has_published` = a real publish time, not the fallback) |
+| `has_published` | bool | a real publish time was found, not the fallback |
 | `text` | string | main article text, paragraphs separated by a blank line (see *Main text* below); absent when the page shows none |
-| `has_text`, `text_len` | bool, int | main text found; its length in characters |
 | `late` | bool | `new` and found more than 30 min after publication (`measure.LateAfter`): a coverage signal |
 | `kind` | string | `article` or `not_article`: the page judged by the article properties below; absent when the fetch failed |
-| `props` | []string | the article properties the page has (below) |
-| `template` | string | the URL's shape: host and path, digit tokens as `#`, a word slug as `{slug}` (`quote.eastmoney.com/unify/r/#.#`) |
 | `duplicate_of` | string | class `duplicate` only: the URL the article was first fetched under |
 
 **Where the latency goes.** For a new article
 `report_delay_s = site_lag_s + poll_gap_s + queue_s + budget_wait_s + fetch_s + process_s` (articles found on a source's first read have no `poll_gap_s` and are not split).
-Each part, how it is measured, whose it is and what lowers it: **LATENCY.md**. Dashboards: *Where the latency goes* (Overview, Workers, Site), *Latest new articles* (Site), *Our processing per stage* (Overview); terminal: `latencyreport`.
+Each part, how it is measured, whose it is and what lowers it: **LATENCY.md**. Dashboards: *Where the latency goes* (Overview, Workers, Site), *Latest new articles* (Site), *Our processing per stage* (Overview).
 
 ### `crawler_site_stats` — one snapshot per site every 30 s (`stats.jsonl`)
 State that individual requests and articles cannot show.
@@ -94,26 +88,13 @@ State that individual requests and articles cannot show.
 |---|---|---|
 | `time`, `site`, `phase`, `rpm_limit` | | |
 | `budget_used_total` | int | requests granted since the run started |
-| `requests_last_min` | int | requests granted in the last 60 s |
-| `budget_util_pct` | float | `requests_last_min ÷ allowed per minute × 100`; allowed = 60 in setup, `rpm_limit` in steady state |
+| `budget_util_pct` | float | requests granted in the last 60 s ÷ allowed per minute × 100; allowed = 60 in setup, `rpm_limit` in steady state |
 | `queue_len` | int | articles discovered but not fetched yet (backlog) |
 | `queue_oldest_s` | float | seconds the oldest queued new article has waited since discovery (0 = empty). Rising with `queue_len` = starvation, an early warning before the latency shows it |
-| `seen_urls` | int | article URLs known, baseline included |
-| `backlog_len` | int | startup articles not fetched yet |
-| `home_polls` | int | successful homepage polls |
-| `new_links_total` | int | article links found after the baseline |
-| `skipped_links_total` | int | article-looking links not fetched because every fetched page of their URL template was `not_article` (see "Is it an article?") |
-| `blocked_templates` | int | URL templates currently blocked that way |
 | `home_poll_interval_s` | float | seconds between homepage polls (moving average, weight 0.2 on the newest) |
-| `home_errors_in_row` | int | consecutive failed homepage polls; 0 = healthy |
-| `challenges_in_row` | int | consecutive challenge / rate-limit answers (see Backoff below); 0 = none |
-| `backoff_s` | float | seconds left in the current cool-off; 0 = sending normally |
 | `healthy` | bool | `health_state == ok` |
 | `health_state` | string | `ok`: last homepage poll answered **200**, that page had **≥ 1 article link**, and **new article links** are being found (at least one since the start, the latest within the `no new articles` window). `starting`: the page loads with article links but nothing new has appeared since the run began, so not proven yet (never counted healthy; becomes `unhealthy` after the window). `unhealthy`: a check failed |
 | `health_reason` | string | `ok`; `homepage ok, waiting for the first new article` (starting); or the failed check: `challenged (status 202 challenge page), backing off 2m0s, 3 in a row` (checked first: any challenge on the homepage **or an article** makes the worker unhealthy until the site answers 200 again), `homepage unreachable`, `homepage status 202`, `no article links on homepage`, `no new articles for N min`, `no homepage poll yet` |
-| `home_url` | string | address being polled (after redirects / fallbacks) |
-| `articles_new`, `articles_resurfaced`, `articles_unknown`, `articles_future`, `articles_startup`, `articles_duplicate` | int | running totals by class |
-| `duplicates_total` | int | links recognised as an article already fetched (see *One article, one record*), whether fetched (class `duplicate`) or skipped without a request |
 | `sources_active`, `sources_total` | int | sources the worker polls by score / has found (dropped ones are only re-checked now and then) |
 | `best_source`, `best_source_kind` | string | the source it counts on now: highest `rate_per_h × first_share` among those polled ≥ 3 times; empty while learning |
 | `discover_probes` | int | requests spent probing candidate sources since the start |
@@ -129,19 +110,17 @@ scheduler acts on (see *Sources and the scheduler* below).
 | `origin` | string | how it was found: `domain`, `link-alternate` (`<head>` of the homepage), `homepage-link`, `feed-directory`, `robots`, `sitemap-index`, `guess` |
 | `state` | string | `active` (scheduled by score); `dropped` (5 failures in a row; re-checked at 6× the exploration interval, back on the first good answer); `retired` (no first find in 3 h while the site's other sources found ≥ 10 new articles, or its slot given to a sitemap; re-checked at 6× the exploration interval, back only when it shows an article first; not counted against the 8 feed/sitemap slots) |
 | `best` | bool | it is the site's `best_source` now |
-| `polls`, `polls_last_10m` | int | polls since it was found / in the last 10 min |
+| `polls` | int | polls since it was found |
 | `budget_share_pct` | float | its polls ÷ all the site's requests in the last 10 min |
-| `errors`, `errors_in_row`, `last_error` | | failed polls |
+| `errors`, `errors_in_row` | int | failed polls: in total / in a row |
 | `not_modified_pct` | float | polls answered 304 |
 | `items` | int | links on its last good response |
 | `new_total` | int | links it showed **before any other source** (after its baseline) |
 | `seconds` | int | links it showed **after** another source already had them |
-| `stale` | int | links new to us but dated more than 1 h before the run start (a sitemap listing an old article): not queued |
 | `first_share` | float | `(firsts + 1) / (firsts + seconds + 2)` over decayed counts (3 h memory): 0.5 = no data, → 1 always first, → 0 always trailing |
 | `rate_per_h` | float | links new to this source per hour, first or not (decayed, 1 h memory) |
 | `lead_s` | float | when first: seconds until the runner-up showed it (moving average) |
 | `lag_s` | float | when not first: seconds after the first source (moving average) |
-| `cost_ms` | float | time on the wire per poll, redirect hops summed, without the wait for the budget (moving average) |
 
 `lead_s` and `lag_s` are gaps between **sightings**, so they include the
 slower source's poll interval: a homepage polled every 5 min trails a feed
@@ -339,7 +318,7 @@ whole delay is attributed to polling, an upper bound.
 
 How to read it, per site (*Report latency per site*, p50 of each):
 - **site lag ≫ poll gap**: the source lists articles late. More budget will
-  not help; a faster source will (see LATENCY_FINDINGS.md).
+  not help; a faster source will.
 - **poll gap ≈ delay**: the site is budget-bound; more budget, or more of it
   on the best source, lowers the delay.
 
@@ -422,9 +401,8 @@ the site and Google News write differently do not match (found % is then a
 lower bound).
 
 ### Metadata coverage
-Share of fetched articles with a publish time (`has_published`), a canonical URL,
-Open Graph tags and main text (`has_text`). Articles without a zoned publish
-time cannot be measured for delay.
+Share of fetched articles with a real publish time (`has_published`).
+Articles without a zoned publish time cannot be measured for delay.
 
 ### Main text (`internal/page/text.go`)
 No rule is specific to a site. Page chrome is removed first: nav, header,
@@ -565,7 +543,7 @@ A URL that looks like an article (`page.LooksLikeArticle`) is fetched, and the
 page is then judged by properties every article has. No rule is specific to
 a site (`internal/page/kind.go`):
 
-| property | `props` | holds when |
+| property | name | holds when |
 |---|---|---|
 | P1 declares itself an article | `declared` | JSON-LD `@type` is an article, video or audio type, `og:type` is `article*`/`video*`/`news`, or a publish time is given in JSON-LD, `<meta>` or `<time pubdate>` |
 | P2 headline title | `title` | the `<title>` part not shared with other pages of the site reads as a headline: ≥ 4 words or ≥ 8 CJK characters |
@@ -580,7 +558,7 @@ otherwise `not_article`.
 
 The worker learns from verdicts per URL template. Once 5 fetched pages of a
 template were all `not_article`, its other links are no longer fetched
-(`skipped_links_total`). The exceptions are links shown with a headline, and
+(logged at debug level). The exceptions are links shown with a headline, and
 one link in 20, which is fetched as a probe; a single `article` verdict
 unblocks the template. Skipping more than 15% of a site's links logs a warning.
 On the runs of 10 Dec 2026 it skipped 2% of links, all of them eastmoney quote and

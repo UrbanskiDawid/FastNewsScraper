@@ -38,18 +38,17 @@ type workerState struct {
 	Saved   time.Time `json:"saved"`
 	Site    string    `json:"site"`
 
-	Home         string         `json:"home"`
-	HomeOK       bool           `json:"home_ok"`
-	Tries        int            `json:"tries"`
-	Polls        int            `json:"polls"`
-	Turn         int            `json:"turn"`
-	NewLinks     int            `json:"new_links"`
-	Skipped      int            `json:"skipped"`
-	LastPoll     time.Time      `json:"last_poll"`
-	PollInterval float64        `json:"poll_interval"`
-	LastNewLink  time.Time      `json:"last_new_link"`
-	Classes      map[string]int `json:"classes"`
-	BestURL      string         `json:"best_url"`
+	Home         string    `json:"home"`
+	HomeOK       bool      `json:"home_ok"`
+	Tries        int       `json:"tries"`
+	Polls        int       `json:"polls"`
+	Turn         int       `json:"turn"`
+	NewLinks     int       `json:"new_links"`
+	Skipped      int       `json:"skipped"`
+	LastPoll     time.Time `json:"last_poll"`
+	PollInterval float64   `json:"poll_interval"`
+	LastNewLink  time.Time `json:"last_new_link"`
+	BestURL      string    `json:"best_url"`
 
 	BudgetUsed int64     `json:"budget_used"`
 	CoolUntil  time.Time `json:"cool_until"`
@@ -68,7 +67,6 @@ type workerState struct {
 	// Dedupe (dedupe.go); absent in files from before it existed.
 	Articles   map[string]articleRef `json:"articles,omitempty"`
 	NoiseQuery map[string]int        `json:"noise_query,omitempty"`
-	Duplicates int                   `json:"duplicates,omitempty"`
 }
 
 type sourceState struct {
@@ -200,7 +198,7 @@ func (w *Worker) snapshot(now time.Time) workerState {
 		Home: w.home, HomeOK: w.homeOK, Tries: w.tries, Polls: w.polls, Turn: w.turn,
 		NewLinks: w.newLinks, Skipped: w.skipped,
 		LastPoll: w.lastPoll, PollInterval: w.pollInterval, LastNewLink: w.lastNewLink,
-		Classes: w.classes, BestURL: w.bestURL,
+		BestURL:    w.bestURL,
 		BudgetUsed: w.budget.Used(), CoolUntil: w.budget.CoolingUntil(), Strikes: w.strikes,
 		RobotsRead: w.robotsRead, RobotsDelay: w.robotsDelay.Seconds(),
 	}
@@ -236,7 +234,7 @@ func (w *Worker) snapshot(now time.Time) workerState {
 	}
 	st.Queue = pendingStates(w.queue)
 	st.Backlog = pendingStates(w.backlog)
-	st.Articles, st.NoiseQuery, st.Duplicates = w.articles, w.noiseQuery, w.duplicates
+	st.Articles, st.NoiseQuery = w.articles, w.noiseQuery
 	return st
 }
 
@@ -256,9 +254,6 @@ func (w *Worker) restore(st workerState) {
 	w.newLinks, w.skipped = st.NewLinks, st.Skipped
 	w.lastPoll, w.pollInterval, w.lastNewLink = st.LastPoll, st.PollInterval, st.LastNewLink
 	w.bestURL = st.BestURL
-	if st.Classes != nil {
-		w.classes = st.Classes
-	}
 	w.strikes = st.Strikes
 	w.budget.Restore(st.BudgetUsed, st.CoolUntil)
 	w.robotsRead = st.RobotsRead
@@ -325,7 +320,6 @@ func (w *Worker) restore(st workerState) {
 	if st.NoiseQuery != nil {
 		w.noiseQuery = st.NoiseQuery
 	}
-	w.duplicates = st.Duplicates
 	// A homepage that answered just before the restart is not a problem:
 	// report "starting" until the next poll decides, not "unhealthy: no
 	// homepage poll yet", which needs no fault and never logged a warning

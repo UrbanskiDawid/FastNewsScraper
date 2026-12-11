@@ -116,7 +116,6 @@ func (w *Worker) canonicalKey(canonical string) string {
 // markDuplicate takes the link u (first sighting key k) out of the counts
 // and credits the article it duplicates: its sources showed that article.
 func (w *Worker) markDuplicate(u string, of articleRef) {
-	w.duplicates++
 	k, ok := page.Key(u), page.Key(of.URL)
 	sg, orig := w.seen[k], w.seen[ok]
 	if sg != nil {

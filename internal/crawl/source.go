@@ -45,14 +45,11 @@ type Source struct {
 	Added             time.Time
 
 	Polls, OK, Errs, ErrsInRow, NotModified int
-	LastErr                                 string
 	Items                                   int // items on the last good response
 	NewTotal                                int // URLs it showed before any other source (after its baseline)
 	Seconds                                 int // URLs it showed after another source already had them
-	Stale                                   int // URLs it showed for the first time that were dated before the run
 	LeadS, LagS                             float64
 	leadN, lagN                             int
-	CostMS                                  float64
 	LastPoll                                time.Time
 	LastSeen                                time.Time // when its last good answer (links, or 304) arrived: what it lists then is known
 	Baselined                               bool      // its first good response is the baseline: those URLs never count
@@ -117,24 +114,11 @@ func (s *Source) begin(now time.Time) {
 	s.recent = s.recent[i:]
 }
 
-func (s *Source) cost(ms float64) { s.CostMS = ewma(s.CostMS, s.OK+s.Errs, ms) }
-
-// costMS is a poll's cost: its time on the wire, without the wait for the
-// budget (which is 60/rpm seconds whatever the source). A failed poll has
-// no wire time: then the whole elapsed time.
-func costMS(resp *fetch.Response, elapsed time.Duration) float64 {
-	if resp != nil {
-		return float64(resp.WireMS)
-	}
-	return float64(elapsed.Milliseconds())
-}
-
 // fail counts a failed poll; enough in a row drop the source. The homepage
 // is never dropped: health reporting covers it.
 func (s *Source) fail(site, why string) {
 	s.Errs++
 	s.ErrsInRow++
-	s.LastErr = why
 	if s.Kind != KindHome && s.State == StateActive && s.ErrsInRow >= dropAfter {
 		s.State = StateDropped
 		slog.Info("source dropped", "site", site, "kind", s.Kind, "url", s.URL, "reason", fmt.Sprintf("%d failures in a row: %s", s.ErrsInRow, why))
@@ -144,7 +128,6 @@ func (s *Source) fail(site, why string) {
 func (s *Source) ok(site string) {
 	s.OK++
 	s.ErrsInRow = 0
-	s.LastErr = ""
 	if s.State == StateDropped {
 		s.State = StateActive
 		slog.Info("source back", "site", site, "kind", s.Kind, "url", s.URL)
@@ -229,8 +212,7 @@ func (w *Worker) ingest(s *Source, items []found, now time.Time) (queued int) {
 			continue // was there before we watched this source
 		case !baseline && ((!it.published.IsZero() && it.published.Before(cut)) ||
 			(it.published.IsZero() && !it.modified.IsZero() && it.modified.Before(cut))):
-			s.Stale++ // an old item that has just appeared on this source
-			continue
+			continue // an old item that has just appeared on this source
 		}
 		newHere++
 		s.NewTotal++
@@ -355,7 +337,6 @@ func (w *Worker) pollSource(ctx context.Context, s *Source) {
 		return
 	}
 	now := time.Now()
-	s.cost(costMS(resp, now.Sub(start)))
 	defer func() { w.checkStale(now); w.updateHealth(now) }()
 	if why, challenged := w.observe(resp, err, false, now); challenged {
 		s.fail(w.site.Domain, "challenged: "+why)
@@ -430,21 +411,17 @@ type SourceStats struct {
 	State          string    `json:"state"`
 	Best           bool      `json:"best"`             // the site's best source now (bestSource)
 	Polls          int       `json:"polls"`            // polls since it was found
-	PollsLast10m   int       `json:"polls_last_10m"`   // polls in the last 10 min
 	BudgetSharePct float64   `json:"budget_share_pct"` // its polls ÷ all the site's requests, last 10 min
 	Errors         int       `json:"errors"`
 	ErrorsInRow    int       `json:"errors_in_row"`
-	LastError      string    `json:"last_error,omitempty"`
 	NotModifiedPct float64   `json:"not_modified_pct"` // polls answered 304
 	Items          int       `json:"items"`            // items on the last good response
 	NewTotal       int       `json:"new_total"`        // URLs it showed before any other source
 	Seconds        int       `json:"seconds"`          // URLs it showed after another source
-	Stale          int       `json:"stale"`            // URLs new to us but dated before the run
 	FirstShare     float64   `json:"first_share"`      // smoothed share shown first (recent weighted)
 	RatePerH       float64   `json:"rate_per_h"`       // URLs new to this source per hour (learned)
 	LeadS          float64   `json:"lead_s"`           // how far ahead of the runner-up when first (EWMA)
 	LagS           float64   `json:"lag_s"`            // how far behind the first source when not first (EWMA)
-	CostMS         float64   `json:"cost_ms"`          // request time (EWMA)
 }
 
 func (w *Worker) sourceStats(now time.Time, best *Source) {
@@ -467,10 +444,10 @@ func (w *Worker) sourceStats(now time.Time, best *Source) {
 		}
 		st := SourceStats{
 			Time: now, Site: w.site.Domain, Kind: s.Kind, URL: s.URL, Origin: s.Origin,
-			State: s.State, Best: s == best, Polls: s.Polls, PollsLast10m: n,
-			Errors: s.Errs, ErrorsInRow: s.ErrsInRow, LastError: s.LastErr, Items: s.Items,
-			NewTotal: s.NewTotal, Seconds: s.Seconds, Stale: s.Stale, FirstShare: s.FirstShare(),
-			RatePerH: s.Rate(), LeadS: s.LeadS, LagS: s.LagS, CostMS: s.CostMS,
+			State: s.State, Best: s == best, Polls: s.Polls,
+			Errors: s.Errs, ErrorsInRow: s.ErrsInRow, Items: s.Items,
+			NewTotal: s.NewTotal, Seconds: s.Seconds, FirstShare: s.FirstShare(),
+			RatePerH: s.Rate(), LeadS: s.LeadS, LagS: s.LagS,
 		}
 		if total > 0 {
 			st.BudgetSharePct = 100 * float64(n) / float64(total)

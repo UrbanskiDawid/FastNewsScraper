@@ -14,7 +14,6 @@ To answer *"for this domain, what is the latency, where does it go, and what wou
 
 - **Crawler · Site** (pick the site): *Where the latency goes, over time* and *Latency parts*. *Latest new articles* shows every part of every article.
 - **Crawler · Overview / Workers**: *Where the latency goes, per site*. One stacked bar per site, plus a table with the share of each part and the biggest part.
-- From a terminal: `latencyreport -data /data [-site udn.com] [-since 6h]`. Inside the container: `docker compose exec crawler latencyreport -data /data -site udn.com`. Locally: `go run ./cmd/latencyreport -data data/`.
 
 ## The identity
 
@@ -34,7 +33,7 @@ process_s      ≈ parse_ms + text_ms + classify_ms + published_ms + dedupe_ms  
 
 The second line holds **exactly**. Each term is the difference between two timestamps on the same record (`discovered_at`, `dequeued_at`, `fetched_at`, `reported_at`) or a measured wait inside one of them, so nothing is left unaccounted for. `TestReportedStagesAddUp` (internal/crawl/report_test.go) pins this.
 
-The parts are defined once, in `internal/measure/latency.go` (`Parts`, `Bottleneck`, `Advice`). The dashboards (`cmd/provision/latency.go`) and `cmd/latencyreport` both use them.
+The part names and what each covers are defined once, in `internal/measure/latency.go`; the dashboards (`cmd/provision/latency.go`) split the latency in SQL.
 
 ## The parts, in pipeline order
 
@@ -45,12 +44,12 @@ The parts are defined once, in `internal/measure/latency.go` (`Parts`, `Bottlene
 | what | The time between the publish time the site stamps on the article and the moment the article appears on the source we found it on (homepage, feed, sitemap). Examples: homepages that promote stories minutes after publishing; sitemaps regenerated every few minutes; CDN caches. |
 | measured | `site_lag_s = delay_s − poll_gap_s`, at least 0. This is a **lower bound**: the article appeared somewhere between the source's previous answer and the poll that found it, and we count all of that gap as ours. Code: `internal/crawl/worker.go` `derive`. |
 | whose | The site's. Our only lever is **which source** we read. |
-| typical (live, 2026-12-11) | Dominant on most sites. Average per new article: sina.com.cn 11.2 min, udn.com 18.6 min, chosun.com 6.5 min, ce.cn 7.2 min, eastmoney.com 12.9 min. sina's homepage is polled every ~3 s and still lists stories 3–7 min after their stamp (LATENCY_FINDINGS.md). |
+| typical (live, 2026-12-11) | Dominant on most sites. Average per new article: sina.com.cn 11.2 min, udn.com 18.6 min, chosun.com 6.5 min, ce.cn 7.2 min, eastmoney.com 12.9 min. sina's homepage is polled every ~3 s and still lists stories 3–7 min after their stamp. |
 | lowers it | Find a faster source: a "latest news" list, a news or Google News sitemap, a JSON endpoint behind the homepage. The scheduler (`source.go`) already moves polls to the source that shows articles first; it can only choose among the sources discovery found. |
 | trade-off | Every probe for new sources spends the same per-site budget that polling and article fetches need. |
 | dashboard | *site lag* segment and column everywhere; per-source `lead_s` / `lag_s` in **Crawler · Site → Sources**. |
 
-The site lag also absorbs the **precision of the publish time**. A page that only gives the day (`published_day`), or a time read from text (`published_source: text`), makes this part noisier. *Latest new articles* shows `published via` so such rows can be discounted.
+The site lag also absorbs the **precision of the publish time**. A page that only gives the day (`published_source: url_day`, or a bare date), or a time read from text (`published_source: text`), makes this part noisier. *Latest new articles* shows `published via` so such rows can be discounted.
 
 ### 2. Poll gap: our polling
 
@@ -68,7 +67,7 @@ The site lag also absorbs the **precision of the publish time**. A page that onl
 
 | | |
 |---|---|
-| what | The time from the URL being found to the worker taking it off the article queue. A worker sends one request at a time. While articles wait, every other request still goes to a source poll (`worker.go` `step`), and discovery probes take every third request. The queue is LIFO, so a burst (a newly found sitemap) leaves its oldest items waiting longest. A challenged fetch goes back to the front of the queue and waits out the cool-off; `attempts` counts these retries. |
+| what | The time from the URL being found to the worker taking it off the article queue. A worker sends one request at a time. While articles wait, every other request still goes to a source poll (`worker.go` `step`), and discovery probes take every third request. The queue is LIFO, so a burst (a newly found sitemap) leaves its oldest items waiting longest. A challenged fetch goes back to the front of the queue and waits out the cool-off. |
 | measured | `queue_s = dequeued_at − discovered_at` (on the final attempt). |
 | whose | Ours. |
 | typical | Most of the old `queue_wait_s`. p50 30–60 s on 2–3 rpm sites. Starved sites: youm7.com p50 280 s; bbc.com p50 50 min, a sitemap backlog. |
@@ -124,7 +123,7 @@ Everything after the body arrives, until the record is emitted. `process_s = rep
 ## Reading the numbers
 
 - **Averages for the split, percentiles for the total.** The stacked bars and share columns use averages because averages add up to the total and medians do not. Percentiles (p50 / p90) describe the total and each single part.
-- **Biggest part → next step.** The part with the largest average is where to work first. The advice is in `measure.Advice`:
+- **Biggest part → next step.** The part with the largest average is where to work first:
 
 | biggest part | next step |
 |---|---|
@@ -139,7 +138,7 @@ Everything after the body arrives, until the record is emitted. `process_s = rep
   - The poll gap is an upper bound and the site lag a lower bound: the true moment the link appeared lies between two polls.
   - The publish time is the site's own stamp, and only as precise as `published_source`.
   - Records from before 2026-12-11 have no stage fields. The split panels select `queue_s IS NOT NULL`, so averages are never mixed with them.
-  - Articles found on a source's **first read** (`source_first_read`, no `poll_gap_s`: the source was found after the run started and already listed them) cannot be split into site lag and poll gap. The split panels, `measure.Parts` and `latencyreport` leave them out (`poll_gap_s IS NOT NULL`); their total is still in every latency panel.
+  - Articles found on a source's **first read** (no `poll_gap_s`: the source was found after the run started and already listed them) cannot be split into site lag and poll gap. The split panels leave them out (`poll_gap_s IS NOT NULL`); their total is still in every latency panel.
   - Articles we never found are not in any of this; the reference comparison covers them (METRICS.md → Reference comparison).
 
 ## Worked example

@@ -1,8 +1,8 @@
 package main
 
 // "Where the latency goes": the panels that split each new article's report
-// latency into its parts (LATENCY.md). The parts and the advice come from
-// internal/measure, so the dashboards and cmd/latencyreport say the same.
+// latency into its parts (LATENCY.md). The part names and what each covers
+// come from internal/measure.
 
 import (
 	"fmt"
@@ -15,7 +15,7 @@ import (
 // expression in seconds (0 when the part does not apply to the row).
 type latencyPart struct{ name, expr string }
 
-// latencyParts mirrors measure.Parts: the parts add up to report_delay_s.
+// latencyParts are the parts, in pipeline order: they add up to report_delay_s.
 var latencyParts = []latencyPart{
 	{measure.PartSiteLag, `coalesce(site_lag_s, 0)`},
 	{measure.PartPollGap, `coalesce(poll_gap_s, 0)`},
@@ -25,9 +25,9 @@ var latencyParts = []latencyPart{
 	{measure.PartProcess, `process_s`},
 }
 
-// splitNew selects the new articles whose latency splits into the parts
-// (measure.Parts): reported since the stage fields exist (older rows have
-// no queue_s) and not found on a source's first read (no poll gap).
+// splitNew selects the new articles whose latency splits into the parts:
+// reported since the stage fields exist (older rows have no queue_s) and
+// not found on a source's first read (no poll gap).
 const splitNew = `class = 'new' AND queue_s IS NOT NULL AND poll_gap_s IS NOT NULL`
 
 // partLabels are the part names, for chart legends and table headers.
@@ -40,7 +40,7 @@ func partLabels(suffix string) []string {
 }
 
 // biggestCase is a CASE naming the largest of exprs, one per part of
-// parts (in order; the first wins a tie), like measure.Bottleneck.
+// parts (in order; the first wins a tie).
 func biggestCase(parts []latencyPart, exprs []string) string {
 	var b strings.Builder
 	b.WriteString("CASE")
