@@ -537,7 +537,7 @@ Shown for chosun.com:
 ![chosun.com: Budget share by source](docs/img/site-chosun-budget-share.png)
 ![chosun.com: Report latency (min), p50/p90](docs/img/site-chosun-delay.png)
 
-**Crawler · Reference**: one table, *Crawler vs Google News*: per site, found %, lead (min, + = we faster), and the counts behind them (Google News articles, matched). Newest snapshot per site, so any time range ≥ 5 min shows it.
+**Crawler · Reference**: one table, *Crawler vs Google News*: per site, found %, lead (min, + = we faster), and the counts behind them (Google News articles, matched). Newest snapshot per site inside the selected range, so the range does **not** set the period: every snapshot covers the articles Google News first listed 6 h to 30 min before it. Any range ≥ 5 min shows the current state; a range ending in the past shows the state at its end. The panel title and description say so.
 
 ![Crawler vs Google News](docs/img/reference-google-news.png)
 
