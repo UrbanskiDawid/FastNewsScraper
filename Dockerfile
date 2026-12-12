@@ -1,18 +1,16 @@
-# Build: static Go binaries, no CGO.
+# Build: one static binary.
 FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY cmd ./cmd
-COPY internal ./internal
-RUN for c in crawler provision refwatch; do \
-      CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/$c ./cmd/$c || exit 1; \
-    done
+COPY *.go ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/newscrawler .
 
-# Run: CA certificates + time zone data, nothing else.
+# Run: CA certificates and the binary. The site list is part of the image,
+# so a deploy that changes it rebuilds and restarts the crawler.
 FROM alpine:3.22
-RUN apk add --no-cache ca-certificates tzdata
-COPY --from=build /out/crawler /out/provision /out/refwatch /usr/local/bin/
-WORKDIR /data
-ENTRYPOINT ["crawler"]
-CMD ["-sites", "/config/sites.yaml", "-data", "/data"]
+RUN apk add --no-cache ca-certificates
+COPY --from=build /out/newscrawler /usr/local/bin/
+COPY sites.txt /app/sites.txt
+ENTRYPOINT ["newscrawler"]
+CMD ["-sites", "/app/sites.txt", "-data", "/data"]

@@ -1,90 +1,45 @@
-# News discovery crawler + OpenObserve (logs, requests, articles).
+# The crawler and OpenObserve.
 #
-#   docker compose up -d --build     start; a restart continues from ./data with what it learned;
-#                                    empty ./data to start over
-#   docker compose logs -f crawler   follow the crawler log
-#   docker compose down              stop
+#   ./deploy.sh                      start here (creates .env once)
+#   ./deploy.sh user@host            copy to a server and start there
+#   docker compose logs -f crawler   follow the crawler
+#   docker compose down              stop; a restart continues the run in ./data
 #
-# Crawler data: ./data/ (articles.jsonl, requests.jsonl, stats.jsonl, sources.jsonl,
-# crawler.log, start.json, state/). Site list: ./config/sites.yaml
-# (edits apply in 5s).
-#
-# OpenObserve: UI on 127.0.0.1:5080 of the host (use an SSH tunnel), data in
-# ./openobserve-data. Credentials and the ingestion token come from ./.env,
-# which deploy/deploy.sh creates once and never changes:
-#   OO_USER, OO_PASSWORD, OO_TOKEN
-# Streams (org "default"): crawler_logs, crawler_requests, crawler_articles,
-# crawler_site_stats; from refwatch: crawler_ref_stats, refwatch_logs
-# (fields: METRICS.md).
-#
-# Dashboards ("Crawler · Workers", "Crawler · Overview", "Crawler · Site",
-# "Crawler · Reference") are defined in
-# cmd/provision and upserted by the one-shot "provision" service on every
-# `docker compose up`, so they survive restarts, redeploys and data wipes.
-# UI edits to them are overwritten on the next deploy.
+# OpenObserve UI: http://127.0.0.1:5081 (the draft FastNewsScraper uses 5080,
+# so both can share a host; set OO_PORT in .env to change it). Login: OO_USER
+# and OO_PASSWORD from .env. Dashboards "Crawler" and "Crawler · Site";
+# streams crawler_articles, crawler_requests, crawler_sites, crawler_ref
+# (README.md).
 services:
   openobserve:
     image: public.ecr.aws/zinclabs/openobserve:latest
     restart: unless-stopped
     environment:
-      ZO_ROOT_USER_EMAIL: ${OO_USER:?missing; run deploy/deploy.sh to create .env}
+      ZO_ROOT_USER_EMAIL: "${OO_USER:?missing - run ./deploy.sh to create .env}"
       ZO_ROOT_USER_PASSWORD: ${OO_PASSWORD:?missing}
-      ZO_ROOT_USER_TOKEN: ${OO_TOKEN:?missing}   # fixed ingestion token: survives restarts
+      ZO_ROOT_USER_TOKEN: ${OO_TOKEN:?missing} # a fixed ingestion token: survives restarts
       ZO_DATA_DIR: /data
     volumes:
       - ./openobserve-data:/data
     ports:
-      - "127.0.0.1:5080:5080"
+      - "127.0.0.1:${OO_PORT:-5081}:5080"
     logging:
       driver: json-file
       options: { max-size: "50m", max-file: "3" }
 
-  provision:
-    image: news-crawler:latest
-    entrypoint: ["provision"]
-    command: []
-    depends_on: [openobserve, crawler]   # crawler: so the image is built first
-    restart: on-failure
-    environment:
-      OO_URL: http://openobserve:5080
-      OO_ORG: default
-      OO_USER: ${OO_USER}
-      OO_PASSWORD: ${OO_PASSWORD}
-
-  # Compares the crawler with Google News per site: evaluation only. Talks
-  # only to news.google.com, never to a crawled site; reads
-  # data/articles.jsonl, writes only data/ref/.
-  refwatch:
-    image: news-crawler:latest
-    entrypoint: ["refwatch"]
-    command: ["-sites", "/config/sites.yaml", "-data", "/data"]
-    depends_on: [crawler]   # the image is built by the crawler service
-    restart: unless-stopped
-    environment:
-      OO_URL: http://openobserve:5080
-      OO_ORG: default
-      OO_USER: ${OO_USER}
-      OO_TOKEN: ${OO_TOKEN}
-    volumes:
-      - ./config:/config:ro
-      - ./data:/data
-    logging:
-      driver: json-file
-      options: { max-size: "20m", max-file: "3" }
-
   crawler:
     build: .
-    image: news-crawler:latest
+    image: newscrawler:latest
     restart: unless-stopped
-    stop_grace_period: 30s   # workers write their state on the way out
+    stop_grace_period: 30s # workers save their state on the way out
     depends_on: [openobserve]
     environment:
-      OO_URL: http://openobserve:5080
+      OO_URL: http://openobserve:5080 # inside the compose network: not the host port
       OO_ORG: default
       OO_USER: ${OO_USER}
       OO_TOKEN: ${OO_TOKEN}
+      OO_PASSWORD: ${OO_PASSWORD} # to upsert the dashboard
     volumes:
-      - ./config:/config:ro   # a directory, not the file: editors replace the file, which breaks single-file mounts
       - ./data:/data
     logging:
       driver: json-file

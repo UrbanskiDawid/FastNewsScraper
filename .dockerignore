@@ -1,6 +1,6 @@
 .git
-*.jsonl
-data
-config
-openobserve-data
+/data/
+/openobserve-data/
 .env
+/newscrawler
+*_test.go

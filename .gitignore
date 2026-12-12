@@ -1,9 +1,4 @@
-DESIGN.md
-task.md
-articles.jsonl
-data/
-config/
-openobserve-data/
+/data/
+/openobserve-data/
+/newscrawler
 .env
-.claude/settings.local.json
-/provision
