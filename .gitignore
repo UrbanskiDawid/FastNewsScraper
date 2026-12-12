@@ -2,3 +2,6 @@
 /openobserve-data/
 /newscrawler
 .env
+DESIGN.md
+task.md
+.claude/settings.local.json

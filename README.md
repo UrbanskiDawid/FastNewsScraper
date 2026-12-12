@@ -6,8 +6,9 @@ live, where each article's latency goes and how the crawler compares with
 Google News.
 
 One Go binary (`package main`, about 2,400 lines without tests) and OpenObserve
-for the dashboard. A rewrite of the FastNewsScraper draft: its design, at a
-third of the size.
+for the dashboard. A rewrite of the FastNewsScraper draft (v1): its design, at a
+third of the size. v1 is deprecated and removed from `main`; it stays at the git
+tag `v1`.
 
 ## Run
 
@@ -18,12 +19,12 @@ go run . -sites sites.txt -data data   # without Docker or OpenObserve: files on
 go test ./...
 ```
 
-- OpenObserve UI: `http://127.0.0.1:5081`. Port 5081, not the draft's 5080, so both
-  can share a host. Use an SSH tunnel to reach a server. The login is `OO_USER` /
-  `OO_PASSWORD` in `.env`.
+- OpenObserve UI: `http://127.0.0.1:5081`. Port 5081, not v1's 5080, so it does not
+  clash with a leftover v1 stack. Use an SSH tunnel to reach a server. The login is
+  `OO_USER` / `OO_PASSWORD` in `.env`.
 - **One run:** a restart continues the run kept in `data/`: the same start time, and
   each site's sources, seen links and queue. To start over, stop and empty `data/`.
-- **Budget:** don't run two crawlers on the same sites (this one and the draft). Each
+- **Budget:** stop any v1 crawler on the same sites before starting this one. Each
   would spend the full budget.
 
 ## How it works
