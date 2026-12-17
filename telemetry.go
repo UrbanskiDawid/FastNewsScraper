@@ -1,11 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +42,7 @@ import (
 func setupTelemetry(ctx context.Context, role string) (shutdown func(context.Context) error, err error) {
 	stderr := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})
 	slog.SetDefault(slog.New(stderr))
+	openObserveDefaults()
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") == "" {
 		slog.Warn("telemetry off: OTEL_EXPORTER_OTLP_ENDPOINT is not set")
 		return func(context.Context) error { return nil }, nil
@@ -87,6 +91,20 @@ func setupTelemetry(ctx context.Context, role string) (shutdown func(context.Con
 	return func(ctx context.Context) error {
 		return errors.Join(tp.Shutdown(ctx), mp.Shutdown(ctx), lp.Shutdown(ctx))
 	}, nil
+}
+
+// openObserveDefaults points OTLP at OpenObserve when OO_URL is set and
+// OTEL_EXPORTER_OTLP_ENDPOINT is not: its OTLP endpoint, basic auth with
+// OO_USER and OO_TOKEN, and logs into the stream "crawler".
+func openObserveDefaults() {
+	u := strings.TrimSuffix(os.Getenv("OO_URL"), "/")
+	if u == "" || os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {
+		return
+	}
+	auth := "Authorization=Basic%20" + base64.StdEncoding.EncodeToString([]byte(os.Getenv("OO_USER")+":"+os.Getenv("OO_TOKEN")))
+	os.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", u+"/api/"+cmp.Or(os.Getenv("OO_ORG"), "default"))
+	os.Setenv("OTEL_EXPORTER_OTLP_HEADERS", auth)
+	os.Setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS", auth+",stream-name=crawler")
 }
 
 var (

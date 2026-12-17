@@ -10,6 +10,8 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -32,6 +34,7 @@ func main() {
 	flag.StringVar(&c.roles, "roles", "scheduler,fetcher,parser,sink", "the roles this process runs")
 	flag.IntVar(&c.fetchers, "fetchers", 512, "requests in flight at most")
 	flag.IntVar(&c.parsers, "parsers", runtime.NumCPU(), "responses parsed at once at most")
+	flag.StringVar(&c.debug, "debug", "", "address to serve /debug/pprof on, e.g. 127.0.0.1:6060; empty: none")
 	flag.Parse()
 	if err := run(c); err != nil {
 		slog.Error("crawler", "err", err)
@@ -40,8 +43,8 @@ func main() {
 }
 
 type config struct {
-	sites, data, nats, roles string
-	fetchers, parsers        int
+	sites, data, nats, roles, debug string
+	fetchers, parsers               int
 }
 
 func run(c config) error {
@@ -56,6 +59,9 @@ func run(c config) error {
 		defer cancel()
 		shutdown(ctx)
 	}()
+	if c.debug != "" {
+		go func() { slog.Error("debug server", "err", http.ListenAndServe(c.debug, nil)) }()
+	}
 	sites, err := readSites(c.sites)
 	if err != nil {
 		return err

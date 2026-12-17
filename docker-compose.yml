@@ -2,14 +2,12 @@
 #
 #   ./deploy.sh                      start here (creates .env once)
 #   ./deploy.sh user@host            copy to a server and start there
-#   docker compose logs -f crawler   follow the crawler
+#   docker compose logs -f crawler   follow the crawler (warnings and errors)
 #   docker compose down              stop; a restart continues the run in ./data
 #
-# OpenObserve UI: http://127.0.0.1:5081 (the draft FastNewsScraper uses 5080,
-# so both can share a host; set OO_PORT in .env to change it). Login: OO_USER
-# and OO_PASSWORD from .env. Dashboards "Crawler" and "Crawler · Site";
-# streams crawler_articles, crawler_requests, crawler_sites, crawler_ref
-# (README.md).
+# OpenObserve UI: http://127.0.0.1:5081. Login: OO_USER and OO_PASSWORD from
+# .env. The crawler sends it traces, metrics and logs (stream "crawler") over
+# OTLP; see README.md for what they hold.
 services:
   openobserve:
     image: public.ecr.aws/zinclabs/openobserve:latest
@@ -23,6 +21,10 @@ services:
       - ./openobserve-data:/data
     ports:
       - "127.0.0.1:${OO_PORT:-5081}:5080"
+    # Telemetry must never slow the crawler: on a shared host, ingestion and
+    # compaction get a fixed share of CPU and memory, not the crawler's.
+    cpus: ${OO_CPUS:-2}
+    mem_limit: ${OO_MEM:-2g}
     logging:
       driver: json-file
       options: { max-size: "50m", max-file: "3" }
@@ -31,14 +33,14 @@ services:
     build: .
     image: newscrawler:latest
     restart: unless-stopped
-    stop_grace_period: 30s # workers save their state on the way out
-    depends_on: [openobserve]
+    stop_grace_period: 30s # sites save their state on the way out
+    # No depends_on: the crawler starts and crawls whether OpenObserve is up
+    # or not; telemetry sent while it is down is dropped, never waited on.
     environment:
       OO_URL: http://openobserve:5080 # inside the compose network: not the host port
       OO_ORG: default
       OO_USER: ${OO_USER}
       OO_TOKEN: ${OO_TOKEN}
-      OO_PASSWORD: ${OO_PASSWORD} # to upsert the dashboard
     volumes:
       - ./data:/data
     logging:

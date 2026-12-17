@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -40,5 +41,19 @@ func TestTelemetryNeverBlocks(t *testing.T) {
 	}
 	if per := time.Since(start) / n; per > 50*time.Microsecond {
 		t.Fatalf("%v per span+log with a stalled exporter: telemetry is blocking", per)
+	}
+}
+
+func TestOpenObserveDefaults(t *testing.T) {
+	t.Setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "")
+	t.Setenv("OO_URL", "http://openobserve:5080/")
+	t.Setenv("OO_USER", "admin@example.com")
+	t.Setenv("OO_TOKEN", "secret")
+	openObserveDefaults()
+	if got := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"); got != "http://openobserve:5080/api/default" {
+		t.Errorf("endpoint %q", got)
+	}
+	if got := os.Getenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS"); got != "Authorization=Basic%20YWRtaW5AZXhhbXBsZS5jb206c2VjcmV0,stream-name=crawler" {
+		t.Errorf("log headers %q", got)
 	}
 }
