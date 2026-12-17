@@ -57,10 +57,12 @@ func startStage(ctx context.Context, name string, attrs ...attribute.KeyValue) (
 	return ctx, st
 }
 
-// end ends the stage with an outcome (okOutcome, errOutcome or skipped).
-func (st *stage) end(outcome string) {
+// end ends the stage with an outcome (okOutcome, errOutcome or skipped)
+// and any labels known only at the end (an HTTP status class).
+func (st *stage) end(outcome string, labels ...attribute.KeyValue) {
 	stageInflight.Add(st.ctx, -1, metric.WithAttributes(st.labels()...))
-	measure(st.ctx, st.span, st.name, time.Since(st.start), outcome, st.attrs)
+	st.span.SetAttributes(labels...)
+	measure(st.ctx, st.span, st.name, time.Since(st.start), outcome, append(st.attrs, labels...))
 	st.span.End()
 }
 
