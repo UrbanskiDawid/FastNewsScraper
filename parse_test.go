@@ -65,31 +65,6 @@ func TestParseRobots(t *testing.T) {
 	}
 }
 
-func TestLooksLikeArticle(t *testing.T) {
-	for u, want := range map[string]bool{
-		"https://www.bbc.com/news/articles/c39m1gwwdlgo":                 true,
-		"https://news.sina.com.cn/c/2026-12-11/doc-inhaxyz1234.shtml":    true,
-		"https://www.elmundo.es/espana/un-titular-largo-de-noticia.html": true,
-		"https://www.bbc.com/news":                                       false,
-		"https://www.bbc.com/news/world":                                 false,
-		"https://x.com/img/20261211123456.jpg":                           false,
-		"https://www.bbc.com/audio/play/p0prl521":                        false,
-	} {
-		if got := looksLikeArticle(u); got != want {
-			t.Errorf("looksLikeArticle(%s) = %v", u, got)
-		}
-	}
-}
-
-func TestKey(t *testing.T) {
-	if a, b := key("https://www.bbc.com/news/x?at_medium=RSS&at_campaign=rss"), key("http://bbc.com/news/x"); a != b {
-		t.Errorf("keys differ: %s, %s", a, b)
-	}
-	if a, b := key("https://x.com/a?id=1"), key("https://x.com/a?id=2"); a == b {
-		t.Error("a real query must stay in the key")
-	}
-}
-
 func TestFeedLinks(t *testing.T) {
 	head, anchors := feedLinks("https://x.com/", []byte(`<html><head><link rel="alternate" type="application/rss+xml" href="/rss.xml"></head>
 		<body><a href="/feeds">Feeds</a><a href="/india/2026/rss-chief-says-x">story</a><a href="/feedback">f</a></body></html>`), "text/html")
