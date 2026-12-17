@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -87,4 +88,54 @@ func measure(ctx context.Context, span trace.Span, name string, d time.Duration,
 
 func (st *stage) labels() []attribute.KeyValue {
 	return append([]attribute.KeyValue{attribute.String("stage", st.name)}, st.attrs...)
+}
+
+// Queues and resources: what the stages wait on. Each is a gauge read by
+// the metric reader in the background, never on the crawler's path:
+//
+//	crawler.queue.depth        {queue, state=pending|in_flight}  bus queues, article queues
+//	crawler.resource.capacity  {resource}  e.g. fetch slots, Σ budget rpm
+//	crawler.resource.used      {resource}
+//
+// used / capacity is a resource's utilisation; a queue whose depth grows
+// sits in front of the bottleneck.
+var (
+	gaugeMu   sync.Mutex
+	queues    = map[string]func(context.Context) (pending, inFlight int64){}
+	resources = map[string]func() (used, capacity int64){}
+)
+
+func trackQueue(name string, depth func(context.Context) (pending, inFlight int64)) {
+	gaugeMu.Lock()
+	queues[name] = depth
+	gaugeMu.Unlock()
+}
+
+func trackResource(name string, usage func() (used, capacity int64)) {
+	gaugeMu.Lock()
+	resources[name] = usage
+	gaugeMu.Unlock()
+}
+
+func init() {
+	depth, _ := meter.Int64ObservableGauge("crawler.queue.depth", metricDesc("Work waiting in a queue (pending) or taken but not done (in_flight)"))
+	capacity, _ := meter.Int64ObservableGauge("crawler.resource.capacity", metricDesc("How much of a resource there is"))
+	used, _ := meter.Int64ObservableGauge("crawler.resource.used", metricDesc("How much of a resource is in use"))
+	meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
+		gaugeMu.Lock()
+		defer gaugeMu.Unlock()
+		for name, depthOf := range queues {
+			pending, inFlight := depthOf(ctx)
+			q := attribute.String("queue", name)
+			o.ObserveInt64(depth, pending, metric.WithAttributes(q, attribute.String("state", "pending")))
+			o.ObserveInt64(depth, inFlight, metric.WithAttributes(q, attribute.String("state", "in_flight")))
+		}
+		for name, usage := range resources {
+			u, c := usage()
+			r := metric.WithAttributes(attribute.String("resource", name))
+			o.ObserveInt64(used, u, r)
+			o.ObserveInt64(capacity, c, r)
+		}
+		return nil
+	}, depth, capacity, used)
 }

@@ -1,0 +1,151 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+)
+
+// The bus: NATS JetStream between the crawler's roles, so each runs at its
+// own pace and on as many machines as it needs. The scheduler never waits
+// for a fetch, a fetcher never waits for a parse.
+//
+//	TASKS    task.<site>     granted requests        → fetchers   (work queue, memory: a stale grant is void anyway)
+//	RESULTS  result.<site>   raw responses           → parsers    (kept 24 h: the recording a replay will read)
+//	PARSED   parsed.<site>   what a response held    → scheduler  (work queue)
+//	ARTICLES article.<site>  parsed article records  → sink       (kept 7 d)
+//
+// Every message carries its trace context and its send time in headers, so
+// a trace runs across roles and processes, and the time a message waited is
+// the stage bus.<queue>.
+const (
+	streamTasks    = "TASKS"
+	streamResults  = "RESULTS"
+	streamParsed   = "PARSED"
+	streamArticles = "ARTICLES"
+)
+
+type bus struct {
+	nc  *nats.Conn
+	js  jetstream.JetStream
+	srv *server.Server // the embedded server; nil on an external one
+}
+
+// openBus connects to the NATS server at url, or starts one embedded in
+// this process (store in dir) when url is "".
+func openBus(ctx context.Context, url, dir string) (*bus, error) {
+	b := &bus{}
+	var opts []nats.Option
+	if url == "" {
+		srv, err := server.NewServer(&server.Options{JetStream: true, StoreDir: dir, DontListen: true, MaxPayload: 16 << 20, NoSigs: true})
+		if err != nil {
+			return nil, err
+		}
+		go srv.Start()
+		if !srv.ReadyForConnections(30 * time.Second) {
+			return nil, fmt.Errorf("embedded NATS server not ready")
+		}
+		b.srv, url = srv, srv.ClientURL()
+		opts = append(opts, nats.InProcessServer(srv))
+	}
+	nc, err := nats.Connect(url, opts...)
+	if err != nil {
+		return nil, err
+	}
+	b.nc = nc
+	if b.js, err = jetstream.New(nc); err != nil {
+		return nil, err
+	}
+	for _, c := range []jetstream.StreamConfig{
+		{Name: streamTasks, Subjects: []string{"task.>"}, Retention: jetstream.WorkQueuePolicy, Storage: jetstream.MemoryStorage},
+		{Name: streamResults, Subjects: []string{"result.>"}, Storage: jetstream.FileStorage, MaxAge: 24 * time.Hour, MaxBytes: 20 << 30},
+		{Name: streamParsed, Subjects: []string{"parsed.>"}, Retention: jetstream.WorkQueuePolicy, Storage: jetstream.FileStorage},
+		{Name: streamArticles, Subjects: []string{"article.>"}, Storage: jetstream.FileStorage, MaxAge: 7 * 24 * time.Hour},
+	} {
+		if _, err := b.js.CreateOrUpdateStream(ctx, c); err != nil {
+			return nil, fmt.Errorf("stream %s: %w", c.Name, err)
+		}
+	}
+	return b, nil
+}
+
+func (b *bus) Close() {
+	b.nc.Drain()
+	if b.srv != nil {
+		b.srv.Shutdown()
+		b.srv.WaitForShutdown()
+	}
+}
+
+const sentHeader = "Crawler-Sent"
+
+// publish sends v as JSON to subject prefix.site, with ctx's trace context.
+func (b *bus) publish(ctx context.Context, prefix, site string, v any) error {
+	m := nats.NewMsg(prefix + "." + site)
+	var err error
+	if m.Data, err = json.Marshal(v); err != nil {
+		return err
+	}
+	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(m.Header))
+	m.Header.Set(sentHeader, time.Now().Format(time.RFC3339Nano))
+	_, err = b.js.PublishMsg(ctx, m)
+	return err
+}
+
+// consume hands every message of stream to handle, n at once at most, until
+// ctx ends. The durable consumer name keeps its place across restarts. The
+// time each message waited is reported as stage bus.<queue>, its depth and
+// the n slots as a queue and a resource.
+func consume[T any](ctx context.Context, b *bus, stream, name string, n int, handle func(context.Context, string, T)) error {
+	c, err := b.js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
+		Durable: name, AckPolicy: jetstream.AckExplicitPolicy, MaxAckPending: n, AckWait: 2 * time.Minute})
+	if err != nil {
+		return fmt.Errorf("consumer %s: %w", name, err)
+	}
+	queue, sem := "bus."+strings.ToLower(stream), make(chan struct{}, n)
+	trackQueue(queue, func(ctx context.Context) (int64, int64) {
+		i, err := c.Info(ctx)
+		if err != nil {
+			return 0, 0
+		}
+		return int64(i.NumPending), int64(i.NumAckPending)
+	})
+	trackResource(name+".slots", func() (int64, int64) { return int64(len(sem)), int64(n) })
+
+	cc, err := c.Consume(func(m jetstream.Msg) {
+		sem <- struct{}{} // all n slots busy: stop taking messages until one frees
+		go func() {
+			defer func() { <-sem }()
+			mctx := otel.GetTextMapPropagator().Extract(ctx, propagation.HeaderCarrier(m.Headers()))
+			site := m.Subject()[strings.IndexByte(m.Subject(), '.')+1:]
+			sent, _ := time.Parse(time.RFC3339Nano, m.Headers().Get(sentHeader))
+			recordStage(mctx, queue, sent, time.Now(), okOutcome, attrSite(site))
+			var v T
+			if err := json.Unmarshal(m.Data(), &v); err != nil {
+				slog.ErrorContext(mctx, "bus: undecodable message, dropped", "stream", stream, "subject", m.Subject(), "err", err)
+				m.Term()
+				return
+			}
+			handle(mctx, site, v)
+			m.Ack()
+		}()
+	})
+	if err != nil {
+		return err
+	}
+	<-ctx.Done()
+	cc.Stop()
+	for range n { // wait for the handlers still running
+		sem <- struct{}{}
+	}
+	return nil
+}
