@@ -16,6 +16,13 @@ func TestBusRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
+	now := time.Now().Truncate(time.Millisecond)
+	if _, resumed, err := b.runStart(ctx, now); resumed || err != nil {
+		t.Fatalf("a new bus resumed a run: %v", err)
+	}
+	if start, resumed, _ := b.runStart(ctx, now.Add(time.Hour)); !resumed || !start.Equal(now) {
+		t.Fatalf("run start %v resumed=%v, want %v", start, resumed, now)
+	}
 	type msg struct{ N int }
 	got := make(chan string, 1)
 	cctx, stop := context.WithCancel(ctx)

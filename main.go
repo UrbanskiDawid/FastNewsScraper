@@ -1,122 +1,124 @@
 // newscrawler finds new articles on a list of news sites as soon as they
 // are published, within each site's request budget, and emits each one
-// parsed. It measures where every article's latency goes and compares
-// itself with Google News, live, in OpenObserve. See README.md.
+// parsed. Its roles — scheduler, fetchers, parsers, sink — talk over NATS
+// JetStream, so they run in one process or spread over many. Everything
+// it does is traced and measured through OpenTelemetry. See README.md.
 package main
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
+
+	"go.opentelemetry.io/otel/metric"
+	"golang.org/x/sync/errgroup"
 )
 
-// Site is one line of the site list.
-type Site struct {
-	Domain string // covers all of its subdomains
-	RPM    int    // steady-state requests per minute
-}
-
 func main() {
-	sites := flag.String("sites", "sites.txt", "the site list: domain and requests/minute per line")
-	data := flag.String("data", "data", "the run's directory: a restart continues the run kept there, an empty one starts a new run")
-	boards := flag.Bool("dashboards", false, "only upsert the dashboards (OO_URL, OO_USER, OO_PASSWORD), without restarting the crawler")
+	var c config
+	flag.StringVar(&c.sites, "sites", "sites.txt", "the site list: domain and requests/minute per line")
+	flag.StringVar(&c.data, "data", "data", "the run's directory: a restart continues the run kept there, an empty one starts a new run")
+	flag.StringVar(&c.nats, "nats", "", "the NATS server's URL; empty: run one in this process, stored in <data>/nats")
+	flag.StringVar(&c.roles, "roles", "scheduler,fetcher,parser,sink", "the roles this process runs")
+	flag.IntVar(&c.fetchers, "fetchers", 512, "requests in flight at most")
+	flag.IntVar(&c.parsers, "parsers", runtime.NumCPU(), "responses parsed at once at most")
 	flag.Parse()
-	if *boards {
-		provision(context.Background())
-		return
-	}
-	if err := run(*sites, *data); err != nil {
+	if err := run(c); err != nil {
 		slog.Error("crawler", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(sitesPath, dir string) error {
-	if err := os.MkdirAll(filepath.Join(dir, "state"), 0o755); err != nil {
-		return err
-	}
-	shutdown, err := setupTelemetry(context.Background(), "all")
-	if err != nil {
-		return err
-	}
-	defer shutdown(context.Background())
-	sites, err := readSites(sitesPath)
-	if err != nil {
-		return err
-	}
-	start, resumed, err := runStart(dir)
-	if err != nil {
-		return err
-	}
-	slog.Info("run", "start", start.Format(time.RFC3339), "resumed", resumed, "sites", len(sites))
+type config struct {
+	sites, data, nats, roles string
+	fetchers, parsers        int
+}
 
+func run(c config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	oo := newShipper() // nil without OO_URL: then the files are all there is
-	defer oo.Close()
-	go provision(ctx)
+	shutdown, err := setupTelemetry(ctx, c.roles)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		shutdown(ctx)
+	}()
+	sites, err := readSites(c.sites)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(c.data, 0o755); err != nil {
+		return err
+	}
+	b, err := openBus(ctx, c.nats, filepath.Join(c.data, "nats"))
+	if err != nil {
+		return err
+	}
+	defer b.Close()
+	start, resumed, err := b.runStart(ctx, time.Now())
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "%s run started %s (resumed %v), %d sites, roles %s\n", time.Now().Format(time.RFC3339), start.Format(time.RFC3339), resumed, len(sites), c.roles)
 
-	ref, err := newRef(start, sites, dir) // replays articles.jsonl: before anything is appended to it
-	if err != nil {
-		return err
+	g, ctx := errgroup.WithContext(ctx)
+	has := func(r string) bool { return slices.Contains(strings.Split(c.roles, ","), r) }
+	if has("scheduler") {
+		st, err := openStore(filepath.Join(c.data, "pebble"))
+		if err != nil {
+			return err
+		}
+		defer st.Close()
+		g.Go(func() error { return runScheduler(ctx, b, st, sites, start, resumed) })
 	}
-	writeArticle, err := appender[Record](filepath.Join(dir, "articles.jsonl"))
-	if err != nil {
-		return err
+	if has("fetcher") {
+		g.Go(func() error { return runFetchers(ctx, b, c.fetchers, newHTTPClient()) })
 	}
-	writeRequest, err := appender[RequestLog](filepath.Join(dir, "requests.jsonl"))
-	if err != nil {
-		return err
+	if has("parser") {
+		g.Go(func() error { return runParsers(ctx, b, c.parsers) })
 	}
-	writeSite, err := appender[SiteStats](filepath.Join(dir, "sites.jsonl"))
-	if err != nil {
-		return err
+	if has("sink") {
+		ref, err := newRef(start, sites, c.data)
+		if err != nil {
+			return err
+		}
+		g.Go(func() error { ref.run(ctx, reportRef); return nil })
+		g.Go(func() error { return runSink(ctx, b, c.data, ref) })
 	}
-	fetcher := newFetcher(func(l RequestLog) { writeRequest(l); oo.Send("crawler_requests", l.Time, l) })
-	emit := func(r Record) { writeArticle(r); oo.Send("crawler_articles", r.ReportedAt, r); ref.addOurs(r) }
+	return g.Wait()
+}
 
-	var wg sync.WaitGroup
-	var workers []*Worker
-	for _, s := range sites {
-		w := newWorker(s, start, fetcher, emit, filepath.Join(dir, "state"))
-		if resumed {
-			// The previous process may have spent the last minute's budget.
-			w.budget.pause(time.Now().Add(time.Minute))
-		}
-		workers = append(workers, w)
-		wg.Go(func() { w.run(ctx) })
+var (
+	refFound, _ = meter.Float64Gauge("crawler.reference.found_ratio", metricDesc("Of the articles Google News listed, the share we reported too"))
+	refLead, _  = meter.Float64Gauge("crawler.reference.lead", metric.WithUnit("min"), metricDesc("Median of Google News' first listing − our report; positive: we were faster"))
+	refItems, _ = meter.Int64Gauge("crawler.reference.items", metricDesc("Google News articles in the comparison window"))
+)
+
+// reportRef reports one site's comparison with Google News.
+func reportRef(st RefStats) {
+	ctx, a := context.Background(), metric.WithAttributes(attrSite(st.Site))
+	refItems.Record(ctx, int64(st.Items), a)
+	if st.Items >= refMinItems {
+		refFound.Record(ctx, st.FoundPct/100, a)
 	}
-	wg.Go(func() { ref.run(ctx, func(st RefStats) { oo.Send("crawler_ref", st.Time, st) }) })
-	wg.Go(func() { // each site's queue, once a minute
-		tick := time.NewTicker(time.Minute)
-		defer tick.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case now := <-tick.C:
-				for _, w := range workers {
-					st := w.stats(now)
-					writeSite(st)
-					oo.Send("crawler_sites", now, st)
-				}
-			}
-		}
-	})
-	wg.Wait()
-	slog.Info("stopped")
-	return nil
+	if st.LeadN >= refMinLead {
+		refLead.Record(ctx, st.LeadMin, a)
+	}
+	slog.Info("reference", "site", st.Site, "items", st.Items, "found", st.Found, "found_pct", st.FoundPct,
+		"lead_n", st.LeadN, "lead_p50_min", st.LeadMin, "pending", st.Pending)
 }
 
 // readSites reads the site list: "domain rpm" per line, # comments; further
@@ -143,62 +145,4 @@ func readSites(path string) ([]Site, error) {
 		out = append(out, Site{Domain: strings.ToLower(f[0]), RPM: rpm})
 	}
 	return out, nil
-}
-
-// runStart reads the run's start from run.json, or starts a new run. The
-// start is the "new article" cut-off and the end of setup + 10 min: a
-// restart must not move it.
-func runStart(dir string) (start time.Time, resumed bool, err error) {
-	path := filepath.Join(dir, "run.json")
-	var f struct {
-		Start time.Time `json:"start"`
-	}
-	if b, err := os.ReadFile(path); err == nil {
-		if err := json.Unmarshal(b, &f); err != nil || f.Start.IsZero() {
-			return time.Time{}, false, fmt.Errorf("%s unreadable (fix it, or empty the directory to start over): %v", path, err)
-		}
-		return f.Start, true, nil
-	}
-	f.Start = time.Now().UTC()
-	b, _ := json.Marshal(f)
-	return f.Start, false, os.WriteFile(path, b, 0o644)
-}
-
-// appender opens a JSONL file for appending and returns a goroutine-safe
-// writer of one line per value.
-func appender[T any](path string) (func(T), error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	var mu sync.Mutex
-	enc := json.NewEncoder(f)
-	return func(v T) {
-		mu.Lock()
-		defer mu.Unlock()
-		if err := enc.Encode(v); err != nil {
-			slog.Error("write", "path", path, "err", err)
-		}
-	}, nil
-}
-
-// readJSONL calls f with every line of a JSONL file that decodes; a missing
-// file has none.
-func readJSONL[T any](path string, f func(T)) {
-	file, err := os.Open(path)
-	if err != nil {
-		return
-	}
-	defer file.Close()
-	r := bufio.NewReaderSize(file, 1<<20)
-	for {
-		line, err := r.ReadBytes('\n')
-		var v T
-		if len(line) > 0 && json.Unmarshal(line, &v) == nil {
-			f(v)
-		}
-		if err != nil {
-			return
-		}
-	}
 }

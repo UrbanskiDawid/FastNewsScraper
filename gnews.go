@@ -24,7 +24,7 @@ import (
 
 // Ref compares the crawler with Google News, live, for evaluation only.
 // It searches Google News for each site's articles of the last hour, and
-// every 5 minutes reports per site (stream crawler_ref):
+// every 5 minutes reports per site (reportRef):
 //
 //	found %  of the articles Google News listed, the share we reported too
 //	lead     median of (Google News first listed it − we reported it),
@@ -114,7 +114,7 @@ func (r *Ref) addOurs(rec Record) {
 		m = map[string]time.Time{}
 		r.ours[rec.Site] = m
 	}
-	for _, t := range []string{rec.Title, rec.Social["og:title"], rec.Social["twitter:title"], rec.H1, rec.SourceTitle} {
+	for _, t := range []string{rec.Title, rec.Social["og:title"], rec.Social["twitter:title"], rec.SourceTitle} {
 		for _, k := range titleKeys(t) {
 			if _, ok := m[k]; !ok {
 				m[k] = rec.ReportedAt

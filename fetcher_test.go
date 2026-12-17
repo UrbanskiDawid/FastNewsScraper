@@ -46,7 +46,7 @@ func TestFetchOneHop(t *testing.T) {
 func TestFetchExpiredGrant(t *testing.T) {
 	srv, c := testServer(t)
 	r := fetch(context.Background(), c, Task{URL: srv.URL + "/a", Granted: time.Now().Add(-time.Second)})
-	if r.Error != "grant expired" || !r.Sent.IsZero() {
+	if r.Error != errExpired || !r.Sent.IsZero() {
 		t.Fatalf("an expired grant went out: %+v", r)
 	}
 }

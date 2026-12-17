@@ -3,22 +3,24 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
+	"os"
 	"time"
 
 	"github.com/cockroachdb/pebble/v2"
 )
 
-// store is the run's memory, in Pebble: the run's start, what each site has
-// learned, and every URL key a source has shown. It holds only what the
+// store is the scheduler's memory, in Pebble: what each site has learned,
+// and every URL key a source has shown. It holds only what the
 // run's own requests found, so a restart continues the run where it was.
 //
-//	run                 → the run's start (RFC 3339)
 //	site/<domain>       → the site's state (JSON)
-//	seen/<domain>/<key> → when a source first showed the URL (unix s)
+//	seen/<domain>/<key> → when a source first showed the URL (RFC 3339)
 type store struct{ db *pebble.DB }
 
 func openStore(dir string) (*store, error) {
-	db, err := pebble.Open(dir, &pebble.Options{})
+	db, err := pebble.Open(dir, &pebble.Options{Logger: pebbleLog{}})
 	if err != nil {
 		return nil, err
 	}
@@ -27,22 +29,18 @@ func openStore(dir string) (*store, error) {
 
 func (s *store) Close() error { return s.db.Close() }
 
-// runStart returns the run's start, or starts a run at now. The start is
-// the "new article" cut-off: a restart must not move it.
-func (s *store) runStart(now time.Time) (start time.Time, resumed bool, err error) {
-	v, err := s.get("run")
-	if err == nil {
-		start, err = time.Parse(time.RFC3339Nano, string(v))
-		return start, true, err
-	}
-	if !errors.Is(err, pebble.ErrNotFound) {
-		return time.Time{}, false, err
-	}
-	return now, false, s.db.Set([]byte("run"), []byte(now.UTC().Format(time.RFC3339Nano)), pebble.Sync)
+// pebbleLog keeps Pebble's errors and drops its chatter.
+type pebbleLog struct{}
+
+func (pebbleLog) Infof(string, ...any)         {}
+func (pebbleLog) Errorf(f string, args ...any) { slog.Error("pebble: " + fmt.Sprintf(f, args...)) }
+func (pebbleLog) Fatalf(f string, args ...any) {
+	slog.Error("pebble: " + fmt.Sprintf(f, args...))
+	os.Exit(1)
 }
 
 // firstSeen marks URL key k of site as seen at t, and reports whether this
-// is the first time. Not atomic: one goroutine owns each site.
+// is the first time. Not atomic: callers hold the site's lock.
 func (s *store) firstSeen(site, k string, t time.Time) (bool, error) {
 	id := "seen/" + site + "/" + k
 	if _, err := s.get(id); !errors.Is(err, pebble.ErrNotFound) {

@@ -1,12 +1,8 @@
 package main
 
 import (
-	"encoding/json"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -78,7 +74,7 @@ func TestSnapshot(t *testing.T) {
 		seen := now.Add(-time.Hour)
 		r.add(refItem{Site: "x.com", Title: title, Published: t0.Add(time.Hour), SeenAt: seen, Baseline: i == 0})
 		if i < 11 { // we reported 11 of the 12, 5 minutes before Google News listed them
-			r.addOurs(Record{Site: "x.com", Status: 200, Article: Article{Title: title + " - X News"}, ReportedAt: seen.Add(-5 * time.Minute)})
+			r.addOurs(Record{Site: "x.com", Status: 200, Title: title + " - X News", ReportedAt: seen.Add(-5 * time.Minute)})
 		}
 	}
 	r.add(refItem{Site: "x.com", Title: "Too recent a story to count yet", Published: now, SeenAt: now.Add(-time.Minute)})
@@ -90,35 +86,4 @@ func TestSnapshot(t *testing.T) {
 	if s := got[0]; s.Items != 12 || s.Found != 11 || s.FoundPct != 91.7 || s.LeadN != 10 || s.LeadMin != 5 || s.Pending != 1 {
 		t.Errorf("snapshot %+v", s)
 	}
-}
-
-func TestShipperSendsEventTime(t *testing.T) {
-	var mu sync.Mutex
-	var got []map[string]any
-	var path, user string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		mu.Lock()
-		defer mu.Unlock()
-		path, user = r.URL.Path, r.Header.Get("Authorization")
-		json.Unmarshal(b, &got)
-	}))
-	defer srv.Close()
-	t.Setenv("OO_URL", srv.URL)
-	t.Setenv("OO_USER", "u")
-	t.Setenv("OO_TOKEN", "t")
-	s := newShipper()
-	s.Send("crawler_ref", t0, RefStats{Site: "x.com", Items: 3})
-	s.Close()
-	mu.Lock()
-	defer mu.Unlock()
-	if path != "/api/default/crawler_ref/_json" || user == "" || len(got) != 1 {
-		t.Fatalf("posted %v to %s", got, path)
-	}
-	if got[0]["_timestamp"] != float64(t0.UnixMicro()) || got[0]["site"] != "x.com" || got[0]["items"] != float64(3) {
-		t.Errorf("record %v", got[0])
-	}
-	var nilShipper *Shipper
-	nilShipper.Send("x", t0, RefStats{}) // ships nothing, does not panic
-	nilShipper.Close()
 }

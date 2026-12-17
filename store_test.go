@@ -11,9 +11,6 @@ func TestStoreSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, resumed, _ := s.runStart(now); resumed {
-		t.Fatal("a new store resumed a run")
-	}
 	if first, _ := s.firstSeen("x.com", "x.com/a", now); !first {
 		t.Fatal("first sighting not first")
 	}
@@ -30,10 +27,6 @@ func TestStoreSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	start, resumed, _ := s.runStart(now.Add(time.Hour))
-	if !resumed || !start.Equal(now) {
-		t.Fatalf("run start %v resumed=%v, want %v", start, resumed, now)
-	}
 	if first, _ := s.firstSeen("x.com", "x.com/a", now); first {
 		t.Fatal("a seen key was forgotten")
 	}

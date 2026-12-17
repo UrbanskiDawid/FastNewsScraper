@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -86,6 +87,27 @@ func (b *bus) Close() {
 	}
 }
 
+// runStart returns the run's start, kept in the bus's "run" bucket so every
+// role sees the same one, or starts a run at now. The start is the "new
+// article" cut-off: a restart must not move it.
+func (b *bus) runStart(ctx context.Context, now time.Time) (start time.Time, resumed bool, err error) {
+	kv, err := b.js.CreateOrUpdateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "run", Storage: jetstream.FileStorage})
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if _, err = kv.Create(ctx, "start", []byte(now.UTC().Format(time.RFC3339Nano))); err == nil {
+		return now, false, nil
+	} else if !errors.Is(err, jetstream.ErrKeyExists) {
+		return time.Time{}, false, err
+	}
+	e, err := kv.Get(ctx, "start")
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	start, err = time.Parse(time.RFC3339Nano, string(e.Value()))
+	return start, true, err
+}
+
 const sentHeader = "Crawler-Sent"
 
 // publish sends v as JSON to subject prefix.site, with ctx's trace context.
@@ -112,14 +134,22 @@ func consume[T any](ctx context.Context, b *bus, stream, name string, n int, han
 		return fmt.Errorf("consumer %s: %w", name, err)
 	}
 	queue, sem := "bus."+strings.ToLower(stream), make(chan struct{}, n)
-	trackQueue(queue, func(ctx context.Context) (int64, int64) {
+	str, err := b.js.Stream(ctx, stream)
+	if err != nil {
+		return err
+	}
+	trackQueue(queue, "", func(ctx context.Context) (pending, inFlight int64, oldest time.Time) {
 		i, err := c.Info(ctx)
 		if err != nil {
-			return 0, 0
+			return 0, 0, time.Time{}
 		}
-		return int64(i.NumPending), int64(i.NumAckPending)
+		// A work queue holds only what waits: its first message is the oldest.
+		if si, err := str.Info(ctx); err == nil && si.Config.Retention == jetstream.WorkQueuePolicy && si.State.Msgs > 0 {
+			oldest = si.State.FirstTime
+		}
+		return int64(i.NumPending), int64(i.NumAckPending), oldest
 	})
-	trackResource(name+".slots", func() (int64, int64) { return int64(len(sem)), int64(n) })
+	trackResource(name+".slots", "", func() (int64, int64) { return int64(len(sem)), int64(n) })
 
 	cc, err := c.Consume(func(m jetstream.Msg) {
 		sem <- struct{}{} // all n slots busy: stop taking messages until one frees

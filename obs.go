@@ -96,48 +96,68 @@ func (st *stage) labels() []attribute.KeyValue {
 // the metric reader in the background, never on the crawler's path:
 //
 //	crawler.queue.depth        {queue, state=pending|in_flight}  bus queues, article queues
+//	crawler.queue.oldest_age   {queue}  s: how long the oldest waiting item has waited
 //	crawler.resource.capacity  {resource}  e.g. fetch slots, Σ budget rpm
 //	crawler.resource.used      {resource}
 //
 // used / capacity is a resource's utilisation; a queue whose depth grows
 // sits in front of the bottleneck.
+type gaugeKey struct{ name, site string }
+
 var (
 	gaugeMu   sync.Mutex
-	queues    = map[string]func(context.Context) (pending, inFlight int64){}
-	resources = map[string]func() (used, capacity int64){}
+	queues    = map[gaugeKey]queueDepth{}
+	resources = map[gaugeKey]func() (used, capacity int64){}
 )
 
-func trackQueue(name string, depth func(context.Context) (pending, inFlight int64)) {
+// queueDepth reads a queue: items waiting, items taken but not done, and
+// when the oldest waiting one arrived (zero: none, or unknown).
+type queueDepth func(context.Context) (pending, inFlight int64, oldest time.Time)
+
+// trackQueue reports a queue's depth; site "" for a queue of the whole system.
+func trackQueue(name, site string, depth queueDepth) {
 	gaugeMu.Lock()
-	queues[name] = depth
+	queues[gaugeKey{name, site}] = depth
 	gaugeMu.Unlock()
 }
 
-func trackResource(name string, usage func() (used, capacity int64)) {
+// trackResource reports a resource's use; site "" for one of the whole system.
+func trackResource(name, site string, usage func() (used, capacity int64)) {
 	gaugeMu.Lock()
-	resources[name] = usage
+	resources[gaugeKey{name, site}] = usage
 	gaugeMu.Unlock()
+}
+
+func (k gaugeKey) attrs(kind string) []attribute.KeyValue {
+	a := []attribute.KeyValue{attribute.String(kind, k.name)}
+	if k.site != "" {
+		a = append(a, attrSite(k.site))
+	}
+	return a
 }
 
 func init() {
 	depth, _ := meter.Int64ObservableGauge("crawler.queue.depth", metricDesc("Work waiting in a queue (pending) or taken but not done (in_flight)"))
+	age, _ := meter.Float64ObservableGauge("crawler.queue.oldest_age", metric.WithUnit("s"), metricDesc("How long the oldest waiting item has waited"))
 	capacity, _ := meter.Int64ObservableGauge("crawler.resource.capacity", metricDesc("How much of a resource there is"))
 	used, _ := meter.Int64ObservableGauge("crawler.resource.used", metricDesc("How much of a resource is in use"))
 	meter.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
 		gaugeMu.Lock()
 		defer gaugeMu.Unlock()
-		for name, depthOf := range queues {
-			pending, inFlight := depthOf(ctx)
-			q := attribute.String("queue", name)
-			o.ObserveInt64(depth, pending, metric.WithAttributes(q, attribute.String("state", "pending")))
-			o.ObserveInt64(depth, inFlight, metric.WithAttributes(q, attribute.String("state", "in_flight")))
+		for k, depthOf := range queues {
+			pending, inFlight, oldest := depthOf(ctx)
+			if !oldest.IsZero() {
+				o.ObserveFloat64(age, time.Since(oldest).Seconds(), metric.WithAttributes(k.attrs("queue")...))
+			}
+			o.ObserveInt64(depth, pending, metric.WithAttributes(append(k.attrs("queue"), attribute.String("state", "pending"))...))
+			o.ObserveInt64(depth, inFlight, metric.WithAttributes(append(k.attrs("queue"), attribute.String("state", "in_flight"))...))
 		}
-		for name, usage := range resources {
+		for k, usage := range resources {
 			u, c := usage()
-			r := metric.WithAttributes(attribute.String("resource", name))
+			r := metric.WithAttributes(k.attrs("resource")...)
 			o.ObserveInt64(used, u, r)
 			o.ObserveInt64(capacity, c, r)
 		}
 		return nil
-	}, depth, capacity, used)
+	}, depth, age, capacity, used)
 }

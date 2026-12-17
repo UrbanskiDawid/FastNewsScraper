@@ -62,13 +62,13 @@ const (
 	// then never more than this behind their grants, so the budget's
 	// spacing holds on the wire too (budgetGap adds this margin).
 	maxGrantAge = 250 * time.Millisecond
+	errExpired  = "grant expired"
 	bodyLimit   = 8 << 20
 	agent       = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0"
 )
 
 // runFetchers fetches tasks, n at once at most, and publishes each result.
-func runFetchers(ctx context.Context, b *bus, n int) error {
-	client := newHTTPClient()
+func runFetchers(ctx context.Context, b *bus, n int, client *http.Client) error {
 	return consume(ctx, b, streamTasks, "fetch", n, func(ctx context.Context, site string, t Task) {
 		if err := b.publish(ctx, "result", site, fetch(ctx, client, t)); err != nil {
 			slog.ErrorContext(ctx, "publish result", "site", site, "url", t.URL, "err", err)
@@ -99,7 +99,7 @@ func fetch(ctx context.Context, c *http.Client, t Task) Result {
 	r := Result{Task: t}
 	labels := []attribute.KeyValue{attrSite(t.Site), attrKind(t.Kind)}
 	if time.Since(t.Granted) > maxGrantAge {
-		r.Error = "grant expired"
+		r.Error = errExpired
 		recordStage(ctx, stFetch, t.Granted, time.Now(), skipped, labels...)
 		slog.WarnContext(ctx, "request", "site", t.Site, "kind", t.Kind, "url", t.URL, "error", r.Error, "late_ms", time.Since(t.Granted).Milliseconds())
 		return r

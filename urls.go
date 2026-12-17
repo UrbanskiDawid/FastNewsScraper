@@ -151,3 +151,12 @@ func feedPath(raw string) bool {
 	}
 	return false
 }
+
+// hostOf is u's host (and port), lower case; "" if u does not parse.
+func hostOf(u string) string {
+	p, err := url.Parse(u)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(p.Host)
+}
