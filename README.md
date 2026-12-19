@@ -14,12 +14,15 @@ observability rebuilt on OpenTelemetry. v2 stays at the git tag `v2`.
 ```sh
 ./deploy.sh              # here: creates .env once, then docker compose up -d --build
 ./deploy.sh user@host    # copies to ~/newscrawler on the host and starts it there
-go run . -sites sites.txt -data data   # without Docker: no telemetry export, files only
-go test ./...            # includes an offline end-to-end test (-short skips it)
+CH_DSN=clickhouse://crawler:pw@127.0.0.1:9000/default go run .   # without Docker: no telemetry export
+go test ./...            # includes an offline end-to-end test (-short skips it);
+                         # with CH_DSN set, also the ClickHouse store test
 ```
 
 - OpenObserve UI: `http://127.0.0.1:5081` (SSH tunnel on a server). Login: `OO_USER` /
   `OO_PASSWORD` in `.env`.
+- ClickHouse (the articles): `http://127.0.0.1:8123/play`. Login: `crawler` /
+  `CH_PASSWORD` in `.env`.
 - **One run:** a restart continues the run kept in `data/` (start time in the bus,
   site state in Pebble). To start over, stop and empty `data/`. A v2 `data/` is not
   read: deploying v3 over it starts a new run.
@@ -41,7 +44,7 @@ go test ./...            # includes an offline end-to-end test (-short skips it)
                 │ parsed.<site> → Scheduler: dedupe (Pebble), queue articles, learn
                 │ article.<site>
                 ▼
-           [ARTICLES] → Sink: articles.jsonl, article metrics
+           [ARTICLES] → Sink: ClickHouse table articles, article metrics
 ```
 
 - **Never blocked by HTTP.** A site's loop waits only on its budget. At a grant it
@@ -84,6 +87,7 @@ Nothing in the code changes for that, only flags.
 | HTML: links, `<link>`, meta, social tags | `PuerkitoBio/goquery` + `x/net/html/charset` |
 | article text, title, description, date | `markusmobius/go-trafilatura` (go-htmldate inside) |
 | URL normalisation | `PuerkitoBio/purell` + a tracking-parameter list |
+| the product: parsed articles | `ClickHouse/clickhouse-go/v2` (batched inserts into ClickHouse) |
 | telemetry | OpenTelemetry Go SDK (traces, metrics, logs), OTLP/HTTP, `otelslog`, runtime metrics |
 | sitemaps | `encoding/xml` (30 lines: the Go sitemap libraries are thinly maintained) |
 | budget | 40 lines (`budget.go`): a burst-1 token bucket is one comparison; the rules around it are the point |
@@ -212,22 +216,36 @@ per site:
 - In compose, OpenObserve has fixed CPU and memory limits (`OO_CPUS`, `OO_MEM`).
   The crawler does not wait for it to start.
 
-## Output (`data/`)
+## Output: the ClickHouse table `articles`
 
-| path | what |
-|---|---|
-| `articles.jsonl` | one line per fetched article (below) |
-| `pebble/` | each site's state and seen URL keys |
-| `nats/` | the streams (RESULTS keeps 24 h of raw responses) and the run start |
+The sink (`clickhouse.go`) inserts every article in batches: one insert a second,
+or per 1,000 rows. A bus message is acked only once its row is stored. While
+ClickHouse is down, articles wait in the ARTICLES stream (kept 7 days); nothing
+else waits. The table is a `ReplacingMergeTree` ordered by `(site, url)`: a
+redelivered article is one row (query with `FINAL`). The ARTICLES stream itself
+is the live feed for other consumers.
 
-An article line has these fields:
+A row has these columns (times are UTC, NULL when unknown):
 - `url`, `canonical`, `title`, `description`, `language`, `social{}` (og:\*,
   twitter:\*, article:\*), `text`;
 - `published_at`, `published_from` (meta, page or feed), `modified_at`;
 - `class`: `new`, `old`, `unknown` or `failed`;
 - `source`, `source_kind`, `source_title`;
 - `source_prev_at`, `discovered_at`, `granted_at`, `fetched_at`, `reported_at`;
-- `trace_id`.
+- `status`, `error`, `trace_id`.
+
+```sql
+-- the newest articles per site
+SELECT site, reported_at, title, url FROM articles FINAL
+WHERE class = 'new' ORDER BY reported_at DESC LIMIT 50 BY site;
+-- publish → report, per site, last 24 h
+SELECT site, count() AS n, quantile(0.5)(dateDiff('second', published_at, reported_at)) AS p50_s
+FROM articles FINAL WHERE class = 'new' AND reported_at > now() - INTERVAL 1 DAY
+GROUP BY site ORDER BY n DESC;
+```
+
+State in `data/`: `pebble/` (each site's state and seen URL keys) and `nats/`
+(the streams, RESULTS keeping 24 h of raw responses, and the run start).
 
 ## Known gaps and next steps
 

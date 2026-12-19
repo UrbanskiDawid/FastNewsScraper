@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -33,6 +34,7 @@ func main() {
 	flag.StringVar(&c.roles, "roles", "scheduler,fetcher,parser,sink", "the roles this process runs")
 	flag.IntVar(&c.fetchers, "fetchers", 512, "requests in flight at most")
 	flag.IntVar(&c.parsers, "parsers", runtime.NumCPU(), "responses parsed at once at most")
+	flag.StringVar(&c.clickhouse, "clickhouse", os.Getenv("CH_DSN"), "the article store, for the sink: clickhouse://user:password@host:9000/db")
 	flag.StringVar(&c.debug, "debug", "", "address to serve /debug/pprof on, e.g. 127.0.0.1:6060; empty: none")
 	flag.Parse()
 	if err := run(c); err != nil {
@@ -42,8 +44,8 @@ func main() {
 }
 
 type config struct {
-	sites, data, nats, roles, debug string
-	fetchers, parsers               int
+	sites, data, nats, roles, debug, clickhouse string
+	fetchers, parsers                           int
 }
 
 func run(c config) error {
@@ -96,7 +98,15 @@ func run(c config) error {
 		g.Go(func() error { return runParsers(ctx, b, c.parsers) })
 	}
 	if has("sink") {
-		g.Go(func() error { return runSink(ctx, b, c.data) })
+		if c.clickhouse == "" {
+			return errors.New("the sink role needs -clickhouse or CH_DSN")
+		}
+		a, err := openArticles(c.clickhouse)
+		if err != nil {
+			return err
+		}
+		g.Go(func() error { a.run(ctx); return nil })
+		g.Go(func() error { return runSink(ctx, b, a.write) })
 	}
 	return g.Wait()
 }

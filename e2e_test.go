@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -84,18 +83,18 @@ func TestEndToEnd(t *testing.T) {
 	roles.Go(func() { runScheduler(ctx, b, st, sites, start, false) })
 	roles.Go(func() { runFetchers(ctx, b, 8, client) })
 	roles.Go(func() { runParsers(ctx, b, 2) })
-	roles.Go(func() { runSink(ctx, b, dir) })
+	stored := make(chan Record, 8)
+	roles.Go(func() { runSink(ctx, b, func(_ context.Context, r Record) error { stored <- r; return nil }) })
 
 	var rec Record
-	for rec.URL == "" && ctx.Err() == nil {
-		time.Sleep(100 * time.Millisecond)
-		readJSONL(filepath.Join(dir, "articles.jsonl"), func(r Record) { rec = r })
+	select {
+	case rec = <-stored:
+	case <-ctx.Done():
 	}
 	cancel()
 	roles.Wait()
 	if rec.Class != "new" || rec.Title != "Flood closes the schools" || rec.SourceKind != kindSitemap || !strings.Contains(rec.Text, "Heavy rain") {
-		b, _ := os.ReadFile(filepath.Join(dir, "articles.jsonl"))
-		t.Fatalf("record %s", b)
+		t.Fatalf("record %+v", rec)
 	}
 	mu.Lock()
 	defer mu.Unlock()

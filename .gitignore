@@ -1,5 +1,6 @@
 /data/
 /openobserve-data/
+/clickhouse-data/
 /newscrawler
 .env
 DESIGN.md

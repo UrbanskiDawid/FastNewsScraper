@@ -1,13 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
-	"encoding/json"
 	"log/slog"
-	"os"
-	"path/filepath"
-	"sync"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -15,18 +10,17 @@ import (
 
 var articlesReported, _ = meter.Int64Counter("crawler.articles", metricDesc("Articles reported, by class and source kind"))
 
-// runSink writes every article record to articles.jsonl (the product) and
-// reports it: one wide
-// "article" event, and for a new article where its time went, as the
-// article.* stages of its trace.
-func runSink(ctx context.Context, b *bus, dir string) error {
-	write, err := appender[Record](filepath.Join(dir, "articles.jsonl"))
-	if err != nil {
-		return err
-	}
-	return consume(ctx, b, streamArticles, "sink", 1, func(ctx context.Context, site string, r Record) error {
+// runSink stores every article record (the product) with write, and
+// reports it: one wide "article" event, and for a new article where its
+// time went, as the article.* stages of its trace. A record write failed
+// comes again.
+func runSink(ctx context.Context, b *bus, write func(context.Context, Record) error) error {
+	return consume(ctx, b, streamArticles, "sink", batchMax, func(ctx context.Context, site string, r Record) error {
 		ctx, st := startStage(ctx, stSink, attrSite(site))
-		write(r)
+		if err := write(ctx, r); err != nil {
+			st.end(errOutcome)
+			return err
+		}
 		articlesReported.Add(ctx, 1, metric.WithAttributes(attrSite(site), attrKind(r.SourceKind), attribute.String("class", r.Class)))
 		if r.Class == "new" {
 			r.segments(ctx)
@@ -61,43 +55,4 @@ func (r Record) segments(ctx context.Context) {
 	recordStage(ctx, stQueue, disc, r.GrantedAt, okOutcome, a...)
 	recordStage(ctx, stArtGet, r.GrantedAt, r.FetchedAt, okOutcome, a...)
 	recordStage(ctx, stProcess, r.FetchedAt, r.ReportedAt, okOutcome, a...)
-}
-
-// appender opens a JSONL file for appending and returns a goroutine-safe
-// writer of one line per value.
-func appender[T any](path string) (func(T), error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	var mu sync.Mutex
-	enc := json.NewEncoder(f)
-	return func(v T) {
-		mu.Lock()
-		defer mu.Unlock()
-		if err := enc.Encode(v); err != nil {
-			slog.Error("write", "path", path, "err", err)
-		}
-	}, nil
-}
-
-// readJSONL calls f with every line of a JSONL file that decodes; a missing
-// file has none.
-func readJSONL[T any](path string, f func(T)) {
-	file, err := os.Open(path)
-	if err != nil {
-		return
-	}
-	defer file.Close()
-	r := bufio.NewReaderSize(file, 1<<20)
-	for {
-		line, err := r.ReadBytes('\n')
-		var v T
-		if len(line) > 0 && json.Unmarshal(line, &v) == nil {
-			f(v)
-		}
-		if err != nil {
-			return
-		}
-	}
 }

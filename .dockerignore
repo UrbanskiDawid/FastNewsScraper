@@ -1,6 +1,7 @@
 .git
 /data/
 /openobserve-data/
+/clickhouse-data/
 .env
 /newscrawler
 *_test.go

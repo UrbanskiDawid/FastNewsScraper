@@ -1,4 +1,4 @@
-# The crawler and OpenObserve.
+# The crawler, ClickHouse (the articles) and OpenObserve (the telemetry).
 #
 #   ./deploy.sh                      start here (creates .env once)
 #   ./deploy.sh user@host            copy to a server and start there
@@ -8,7 +8,29 @@
 # OpenObserve UI: http://127.0.0.1:5081. Login: OO_USER and OO_PASSWORD from
 # .env. The crawler sends it traces, metrics and logs (stream "crawler") over
 # OTLP; see README.md for what they hold.
+#
+# Articles: the table articles in ClickHouse, http://127.0.0.1:8123/play,
+# user crawler, password CH_PASSWORD from .env.
 services:
+  clickhouse:
+    image: clickhouse/clickhouse-server:latest
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_USER: crawler
+      CLICKHOUSE_PASSWORD: ${CH_PASSWORD:?missing - run ./deploy.sh to create .env}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - ./clickhouse-data:/var/lib/clickhouse
+    ports:
+      - "127.0.0.1:${CH_PORT:-8123}:8123"
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    cpus: ${CH_CPUS:-2}
+    mem_limit: ${CH_MEM:-4g}
+    logging:
+      driver: json-file
+      options: { max-size: "50m", max-file: "3" }
+
   openobserve:
     image: public.ecr.aws/zinclabs/openobserve:latest
     restart: unless-stopped
@@ -34,9 +56,11 @@ services:
     image: newscrawler:latest
     restart: unless-stopped
     stop_grace_period: 30s # sites save their state on the way out
-    # No depends_on: the crawler starts and crawls whether OpenObserve is up
-    # or not; telemetry sent while it is down is dropped, never waited on.
+    # No depends_on: the crawler starts and crawls whether OpenObserve or
+    # ClickHouse is up or not. Telemetry sent while OpenObserve is down is
+    # dropped; articles wait in the bus until ClickHouse takes them.
     environment:
+      CH_DSN: clickhouse://crawler:${CH_PASSWORD}@clickhouse:9000/default
       OO_URL: http://openobserve:5080 # inside the compose network: not the host port
       OO_ORG: default
       OO_USER: ${OO_USER}

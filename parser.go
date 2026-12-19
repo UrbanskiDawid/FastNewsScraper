@@ -50,8 +50,8 @@ type Parsed struct {
 	Robots      []byte    `json:"robots,omitempty"` // a robots.txt as it came
 }
 
-// Record is one fetched article: the crawler's product, a line of
-// articles.jsonl.
+// Record is one fetched article: the crawler's product, a row of the
+// ClickHouse table articles.
 type Record struct {
 	Site          string            `json:"site"`
 	URL           string            `json:"url"`

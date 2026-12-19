@@ -1,5 +1,7 @@
 # IMPORTANT: where the business logic lives (newscrawler v2)
 
+> **Reading this in v3:** the rules were ported unchanged, but the v2 names moved. `worker.go` → `scheduler.go`/`discover.go`, `parse.go`/`article.go` → `parser.go`/`urls.go`, `latency.go` → `sink.go`. `articles.jsonl` is now the ClickHouse table `articles`; `requests.jsonl` and `sites.jsonl` are the `request` events and gauges in OpenObserve.
+
 ## Context
 V2 (`package main`, ~2,400 lines) works end to end, but the decisions that make or break the result are mostly single-rule heuristics, fixed constants and "first come wins" choices. Few of them are measured, and few are checked against what actually happened. Before redesigning anything, this is the complete map of where those decisions live, what each one does now, and where its judgement is weak. The next step is to pick which ones to rework, in the order at the end.
 
