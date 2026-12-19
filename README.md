@@ -185,5 +185,13 @@ And the Go libraries that do the heavy lifting:
 
 ## Under the hood
 
+![newscrawler architecture: news sites, the crawler's four roles over NATS JetStream, ClickHouse, and what you open through Tailscale](docs/img/architecture.svg)
+
+One Go binary does the work in four roles that never wait on each other: the
+**scheduler** decides what to fetch and when, **fetchers** make the requests,
+**parsers** read what came back, and the **sink** stores articles in
+ClickHouse. They pass work through NATS JetStream, so nothing is lost on a
+restart. Every step reports to OpenObserve as it happens.
+
 How the pipeline works, every measurement, the dashboard internals and the
 article table are described in [**docs/TECHNICAL.md**](docs/TECHNICAL.md).

@@ -1,0 +1,152 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1204 740" width="1204" height="740" font-family="Inter, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L8 4 L0 8 z" fill="#9a9a9a"/>
+    </marker>
+    <style>
+      .line { stroke: #9a9a9a; stroke-width: 1.3; fill: none; }
+      .pill { fill: #e0e1e5; }
+      .pill-t { fill: #151515; font-size: 14px; font-weight: 600; }
+      .box { fill: #232323; stroke: #5c5c5c; stroke-width: 1.2; }
+      .role { fill: #1d1d1d; stroke: #474747; stroke-width: 1; }
+      .title { fill: #ffffff; font-size: 16px; font-weight: 700; }
+      .yel { fill: #faff69; }
+      .yel-t { fill: #faff69; font-size: 11.5px; font-weight: 500; }
+      .tag-t { fill: #151515; font-size: 11.5px; font-weight: 700; }
+      .chip { fill: #d9dadf; }
+      .chip-t { fill: #151515; font-size: 11px; font-weight: 500; }
+      .chip-b { fill: #151515; font-size: 11.5px; font-weight: 700; }
+      .lbl { fill: #ffffff; font-size: 12px; font-weight: 600; }
+      .note { fill: #a3a3a3; font-size: 11px; }
+      .item { fill: #ffffff; }
+      .item-t { fill: #151515; font-size: 12.5px; font-weight: 700; }
+      .item-s { fill: #4a4a4a; font-size: 10.5px; }
+    </style>
+  </defs>
+
+  <rect width="1204" height="740" rx="10" fill="#1c1c1c"/>
+  <text x="40" y="48" fill="#ffffff" font-size="24" font-weight="700">newscrawler architecture</text>
+  <text x="40" y="72" class="note" font-size="13">From a news site to a row you can query, and every step visible on the way.</text>
+
+  <!-- Outside: the news sites and you -->
+  <rect x="240" y="96" width="200" height="34" rx="4" class="pill"/>
+  <text x="340" y="118" text-anchor="middle" class="pill-t">News sites</text>
+  <rect x="909" y="96" width="200" height="34" rx="4" class="pill"/>
+  <text x="1009" y="118" text-anchor="middle" class="pill-t">You · a browser</text>
+
+  <!-- The server -->
+  <rect x="40" y="152" width="1134" height="560" rx="6" fill="none" stroke="#6e6e6e" stroke-width="1.2" stroke-dasharray="5 4"/>
+  <text x="56" y="175" class="lbl">Your server · Docker Compose</text>
+
+  <!-- Requests out to the sites -->
+  <line x1="334" y1="131" x2="334" y2="318" class="line" marker-start="url(#a)"/>
+  <line x1="346" y1="131" x2="346" y2="318" class="line" marker-end="url(#a)"/>
+  <text x="360" y="208" class="lbl">HTTPS GET, one at a time per site</text>
+  <text x="360" y="224" class="note">within each site's budget · robots.txt obeyed</text>
+
+  <!-- The crawler -->
+  <rect x="70" y="250" width="700" height="320" rx="4" class="box"/>
+  <text x="90" y="278" class="title">newscrawler</text>
+  <text x="90" y="297" class="yel-t">One Go binary · four roles</text>
+
+  <!-- Roles -->
+  <g>
+    <rect x="95" y="320" width="150" height="112" rx="3" class="role"/>
+    <rect x="125" y="309" width="90" height="20" rx="2" class="yel"/>
+    <text x="170" y="323" text-anchor="middle" class="tag-t">Scheduler</text>
+    <rect x="103" y="338" width="134" height="26" rx="2" class="chip"/><text x="170" y="355" text-anchor="middle" class="chip-t">A budget per site</text>
+    <rect x="103" y="370" width="134" height="26" rx="2" class="chip"/><text x="170" y="387" text-anchor="middle" class="chip-t">robots.txt first</text>
+    <rect x="103" y="402" width="134" height="26" rx="2" class="chip"/><text x="170" y="419" text-anchor="middle" class="chip-t">What to fetch next</text>
+  </g>
+  <g>
+    <rect x="265" y="320" width="150" height="112" rx="3" class="role"/>
+    <rect x="295" y="309" width="90" height="20" rx="2" class="yel"/>
+    <text x="340" y="323" text-anchor="middle" class="tag-t">Fetchers</text>
+    <rect x="273" y="338" width="134" height="26" rx="2" class="chip"/><text x="340" y="355" text-anchor="middle" class="chip-t">One GET each</text>
+    <rect x="273" y="370" width="134" height="26" rx="2" class="chip"/><text x="340" y="387" text-anchor="middle" class="chip-t">DNS · TLS · reply timed</text>
+    <rect x="273" y="402" width="134" height="26" rx="2" class="chip"/><text x="340" y="419" text-anchor="middle" class="chip-t">512 in flight</text>
+  </g>
+  <g>
+    <rect x="435" y="320" width="150" height="112" rx="3" class="role"/>
+    <rect x="465" y="309" width="90" height="20" rx="2" class="yel"/>
+    <text x="510" y="323" text-anchor="middle" class="tag-t">Parsers</text>
+    <rect x="443" y="338" width="134" height="26" rx="2" class="chip"/><text x="510" y="355" text-anchor="middle" class="chip-t">Feeds · sitemaps</text>
+    <rect x="443" y="370" width="134" height="26" rx="2" class="chip"/><text x="510" y="387" text-anchor="middle" class="chip-t">Article text</text>
+    <rect x="443" y="402" width="134" height="26" rx="2" class="chip"/><text x="510" y="419" text-anchor="middle" class="chip-t">Publish dates</text>
+  </g>
+  <g>
+    <rect x="605" y="320" width="150" height="112" rx="3" class="role"/>
+    <rect x="635" y="309" width="90" height="20" rx="2" class="yel"/>
+    <text x="680" y="323" text-anchor="middle" class="tag-t">Sink</text>
+    <rect x="613" y="338" width="134" height="26" rx="2" class="chip"/><text x="680" y="355" text-anchor="middle" class="chip-t">Batched inserts</text>
+    <rect x="613" y="370" width="134" height="26" rx="2" class="chip"/><text x="680" y="387" text-anchor="middle" class="chip-t">Done once stored</text>
+    <rect x="613" y="402" width="134" height="26" rx="2" class="chip"/><text x="680" y="419" text-anchor="middle" class="chip-t">Waits if DB is down</text>
+  </g>
+
+  <!-- Roles to and from the bus -->
+  <g class="line">
+    <line x1="164" y1="433" x2="164" y2="458" marker-start="url(#a)"/><line x1="176" y1="433" x2="176" y2="458" marker-end="url(#a)"/>
+    <line x1="334" y1="433" x2="334" y2="458" marker-start="url(#a)"/><line x1="346" y1="433" x2="346" y2="458" marker-end="url(#a)"/>
+    <line x1="504" y1="433" x2="504" y2="458" marker-start="url(#a)"/><line x1="516" y1="433" x2="516" y2="458" marker-end="url(#a)"/>
+    <line x1="680" y1="433" x2="680" y2="458" marker-start="url(#a)"/>
+  </g>
+
+  <!-- The bus -->
+  <rect x="95" y="460" width="660" height="92" rx="3" class="role"/>
+  <text x="110" y="484" class="lbl" font-size="14">NATS JetStream</text>
+  <text x="228" y="484" class="yel-t">embedded · work survives restarts · each role at its own pace</text>
+  <rect x="103" y="500" width="134" height="40" rx="2" class="chip"/><text x="170" y="516" text-anchor="middle" class="chip-b">PARSED</text><text x="170" y="531" text-anchor="middle" class="chip-t">what a page held</text>
+  <rect x="273" y="500" width="134" height="40" rx="2" class="chip"/><text x="340" y="516" text-anchor="middle" class="chip-b">TASKS</text><text x="340" y="531" text-anchor="middle" class="chip-t">requests to make</text>
+  <rect x="443" y="500" width="134" height="40" rx="2" class="chip"/><text x="510" y="516" text-anchor="middle" class="chip-b">RESULTS</text><text x="510" y="531" text-anchor="middle" class="chip-t">raw replies, 24 h</text>
+  <rect x="613" y="500" width="134" height="40" rx="2" class="chip"/><text x="680" y="516" text-anchor="middle" class="chip-b">ARTICLES</text><text x="680" y="531" text-anchor="middle" class="chip-t">parsed articles, 7 days</text>
+
+  <!-- Storage -->
+  <line x1="680" y1="571" x2="680" y2="604" class="line" marker-end="url(#a)"/>
+  <rect x="70" y="606" width="700" height="64" rx="4" class="box"/>
+  <text x="90" y="633" class="title">ClickHouse</text>
+  <text x="90" y="653" class="yel-t">the articles table · compressed · any question in milliseconds</text>
+  <g fill="#e0e1e5" stroke="#1c1c1c" stroke-width="1.2">
+    <path d="M600 622 v30 a14 5 0 0 0 28 0 v-30"/><ellipse cx="614" cy="622" rx="14" ry="5"/>
+    <path d="M636 622 v30 a14 5 0 0 0 28 0 v-30"/><ellipse cx="650" cy="622" rx="14" ry="5"/>
+    <path d="M672 622 v30 a14 5 0 0 0 28 0 v-30"/><ellipse cx="686" cy="622" rx="14" ry="5"/>
+    <path d="M708 622 v30 a14 5 0 0 0 28 0 v-30"/><ellipse cx="722" cy="622" rx="14" ry="5"/>
+  </g>
+
+  <g transform="translate(24 0)">
+  <!-- You, through Tailscale -->
+  <line x1="979" y1="131" x2="979" y2="176" class="line" marker-start="url(#a)"/>
+  <line x1="991" y1="131" x2="991" y2="176" class="line" marker-end="url(#a)"/>
+  <rect x="865" y="178" width="240" height="46" rx="3" class="yel"/>
+  <text x="985" y="198" text-anchor="middle" class="tag-t" font-size="14">Tailscale serve</text>
+  <text x="985" y="214" text-anchor="middle" fill="#151515" font-size="11">HTTPS · your private network only</text>
+  <line x1="979" y1="225" x2="979" y2="248" class="line" marker-start="url(#a)"/>
+  <line x1="991" y1="225" x2="991" y2="248" class="line" marker-end="url(#a)"/>
+
+  <!-- What you open -->
+  <rect x="840" y="250" width="290" height="432" rx="5" fill="#4a4a4a"/>
+  <rect x="860" y="268" width="250" height="46" rx="3" class="yel"/>
+  <text x="985" y="288" text-anchor="middle" class="item-t">Live view</text>
+  <text x="985" y="304" text-anchor="middle" class="item-s" fill="#151515">every article the moment it's found</text>
+  <rect x="860" y="324" width="250" height="46" rx="3" class="item"/>
+  <text x="985" y="344" text-anchor="middle" class="item-t">OpenObserve dashboards</text>
+  <text x="985" y="360" text-anchor="middle" class="item-s">each stage, each site, each worker</text>
+  <rect x="860" y="380" width="250" height="40" rx="3" class="item"/>
+  <text x="985" y="404" text-anchor="middle" class="item-t">Logs</text>
+  <rect x="860" y="430" width="250" height="40" rx="3" class="item"/>
+  <text x="985" y="454" text-anchor="middle" class="item-t">Traces: one per request</text>
+  <rect x="860" y="480" width="250" height="40" rx="3" class="item"/>
+  <text x="985" y="504" text-anchor="middle" class="item-t">Metrics</text>
+  <rect x="860" y="610" width="250" height="46" rx="3" class="item"/>
+  <text x="985" y="630" text-anchor="middle" class="item-t">ClickHouse Play</text>
+  <text x="985" y="646" text-anchor="middle" class="item-s">SQL over every article</text>
+
+  </g>
+
+  <!-- Feeds into what you open -->
+  <line x1="771" y1="291" x2="882" y2="291" class="line" marker-end="url(#a)"/>
+  <text x="782" y="284" class="note">live stream</text>
+  <line x1="771" y1="347" x2="882" y2="347" class="line" marker-end="url(#a)"/>
+  <text x="782" y="340" class="note">OpenTelemetry</text>
+  <line x1="771" y1="633" x2="882" y2="633" class="line" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="782" y="626" class="note">SQL</text>
+</svg>
