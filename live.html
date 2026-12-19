@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>newscrawler · live</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  /* Wide screens: the circles on a stage to the left, the timeline in its
+     own scrolling panel to the right. Narrow ones: the timeline over the
+     circles. */
+  body { margin: 0; height: 100vh; display: grid; grid-template: auto 1fr / 1fr minmax(560px, 40%);
+         background: #0a0c11; color: #e6e8ee; font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  header { grid-column: 1 / -1; z-index: 2; display: flex; gap: 28px; align-items: baseline; padding: 14px 24px;
+           border-bottom: 1px solid #1c2030; }
+  #stage { position: relative; overflow: hidden; }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  main { overflow-y: auto; padding: 8px 20px 40px; border-left: 1px solid #1c2030; background: #0c0f15; }
+  @media (max-width: 1000px) {
+    body { display: block; height: auto; overflow: auto; }
+    header { position: sticky; top: 0; background: #0a0c11f0; }
+    #stage { position: fixed; inset: 0; }
+    main { position: relative; z-index: 1; overflow: visible; border: 0; background: none; }
+  }
+  header h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: .02em; }
+  header .stat { color: #9aa1b2; font-variant-numeric: tabular-nums; }
+  header .stat b { color: #e6e8ee; font-weight: 600; }
+  #dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #555; margin-right: 6px; }
+  #dot.on { background: #3ddc84; box-shadow: 0 0 8px #3ddc84; }
+  .item { display: grid; grid-template-columns: 70px 1fr; gap: 2px 12px; padding: 10px 14px; margin: 6px 0;
+          background: #12151ccc; backdrop-filter: blur(6px); border-radius: 10px; border-left: 3px solid var(--c);
+          animation: in .5s ease-out; }
+  .item time { color: #9aa1b2; font-variant-numeric: tabular-nums; font-size: 12px; padding-top: 2px; }
+  .item .site { color: var(--c); font-size: 12px; font-weight: 600; }
+  .item .kind { color: #6b7284; font-size: 11px; margin-left: 6px; }
+  .item a { grid-column: 2; color: #e6e8ee; text-decoration: none; }
+  @keyframes in { from { opacity: 0; transform: translateY(-8px); } }
+</style>
+</head>
+<body>
+<header>
+  <h1><span id="dot"></span>newscrawler · live</h1>
+  <span class="stat"><b id="n">0</b> articles</span>
+  <span class="stat"><b id="sites">0</b> sites active</span>
+  <span class="stat"><b id="rate">0</b> in the last minute</span>
+  <span class="stat" id="paused" hidden>paused while the pointer is on the list · <b id="waiting">0</b> new</span>
+</header>
+<div id="stage"><canvas id="bg"></canvas></div>
+<main id="list"></main>
+<script>
+// The timeline: newest on top, the oldest dropped past KEEP.
+// The background: one circle per site. Each article pumps its circle up;
+// with no news it deflates, its size halving every HALF ms, and pops when
+// almost empty. An article counts by when it was found, so the history a
+// page opens with already has the right size.
+const KEEP = 10000, HALF = 10 * 60e3, TAU = HALF / Math.LN2, POP = 0.15;
+const list = document.getElementById("list"), seen = new Set(), recent = [];
+const bubbles = new Map(), bursts = [];
+let total = 0;
+
+const hue = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 360; };
+const color = (s, a = 1) => `hsla(${hue(s)}, 70%, 60%, ${a})`;
+const clock = t => t.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+function add(a) {
+  if (seen.has(a.url)) return;
+  seen.add(a.url);
+  const found = Math.min(Date.parse(a.discovered_at) || Date.now(), Date.now());
+  total++; recent.push(found);
+
+  const el = document.createElement("div");
+  el.className = "item"; el.dataset.url = a.url;
+  el.style.setProperty("--c", color(a.site));
+  const time = document.createElement("time"); time.textContent = clock(new Date(found));
+  const meta = document.createElement("div");
+  const site = document.createElement("span"); site.className = "site"; site.textContent = a.site;
+  const kind = document.createElement("span"); kind.className = "kind"; kind.textContent = a.source_kind || "";
+  meta.append(site, kind);
+  const link = document.createElement("a"); link.href = a.url; link.target = "_blank"; link.rel = "noopener";
+  link.textContent = a.title || a.url;
+  el.append(time, meta, link);
+  waiting.push(el);
+  if (!hovering) flush();
+  pump(a.site, found);
+}
+
+// The list holds still under the pointer, so an item can be clicked; what
+// came meanwhile goes in when the pointer leaves.
+let hovering = false;
+const waiting = [], paused = document.getElementById("paused");
+list.addEventListener("mouseenter", () => { hovering = true; });
+list.addEventListener("mouseleave", () => { hovering = false; flush(); });
+function flush() {
+  for (const el of waiting.splice(0)) list.prepend(el);
+  while (list.childElementCount > KEEP) { seen.delete(list.lastChild.dataset.url); list.lastChild.remove(); }
+}
+
+// pump adds one article, found at t, to a site's circle.
+function pump(site, t) {
+  const now = Date.now();
+  let b = bubbles.get(site);
+  if (!b) {
+    b = { site, v: 0, at: now, r: 0, kick: 0, count: 0,
+          x: W / 2 + (Math.random() - .5) * W * .6, y: H / 2 + (Math.random() - .5) * H * .6, vx: 0, vy: 0 };
+    bubbles.set(site, b);
+  }
+  b.v = b.v * Math.exp(-(now - b.at) / TAU) + Math.exp(-(now - t) / TAU);
+  b.at = now; b.count++;
+  if (now - t < 60e3) b.kick = 1; // a fresh one makes it jump
+}
+
+// The background.
+const cv = document.getElementById("bg"), g = cv.getContext("2d");
+let W = 0, H = 0;
+function resize() {
+  const d = devicePixelRatio || 1; W = cv.clientWidth; H = cv.clientHeight;
+  cv.width = W * d; cv.height = H * d; g.setTransform(d, 0, 0, d, 0, 0);
+}
+addEventListener("resize", resize); resize();
+
+function frame() {
+  const now = Date.now(), size = new Map();
+  g.clearRect(0, 0, W, H);
+  for (const b of [...bubbles.values()]) {
+    const v = b.v * Math.exp(-(now - b.at) / TAU);
+    if (v < POP) { // pop: a ring and sparks where it was
+      bubbles.delete(b.site);
+      bursts.push({ x: b.x, y: b.y, r: b.r, site: b.site, t: now });
+      continue;
+    }
+    size.set(b, v);
+  }
+  // A circle's area is its share of the news: together they cover about
+  // half the stage, however much news there is.
+  const sum = [...size.values()].reduce((s, v) => s + v, 0);
+  const unit = Math.min(Math.sqrt(.5 * W * H / (Math.PI * sum || 1)), Math.min(W, H) / 10);
+  for (const [b, v] of size) {
+    const target = Math.min(unit * Math.sqrt(v), Math.min(W, H) * .4) * (1 + .25 * b.kick);
+    b.r += (target - b.r) * .08;
+    b.kick *= .94;
+  }
+  // Drift: pushed apart where they overlap, pulled gently to the middle.
+  for (const a of bubbles.values()) {
+    for (const b of bubbles.values()) {
+      if (a === b) continue;
+      const dx = a.x - b.x, dy = a.y - b.y, d = Math.hypot(dx, dy) || 1, gap = a.r + b.r + 12 - d;
+      if (gap > 0) { a.vx += dx / d * gap * .02; a.vy += dy / d * gap * .02; }
+    }
+    a.vx += (W / 2 - a.x) * .00008 + Math.sin(now / 4000 + hue(a.site)) * .01;
+    a.vy += (H / 2 - a.y) * .00008 + Math.cos(now / 5000 + hue(a.site)) * .01;
+    a.vx *= .96; a.vy *= .96; a.x += a.vx; a.y += a.vy;
+    a.x = Math.max(a.r, Math.min(W - a.r, a.x)); a.y = Math.max(a.r, Math.min(H - a.r, a.y));
+  }
+  for (const b of bubbles.values()) {
+    const grad = g.createRadialGradient(b.x - b.r * .3, b.y - b.r * .3, b.r * .1, b.x, b.y, b.r);
+    grad.addColorStop(0, color(b.site, .35)); grad.addColorStop(1, color(b.site, .08));
+    g.fillStyle = grad; g.beginPath(); g.arc(b.x, b.y, b.r, 0, 7); g.fill();
+    g.strokeStyle = color(b.site, .5 + .5 * b.kick); g.lineWidth = 1.5 + 3 * b.kick; g.stroke();
+    if (b.r > 26) {
+      g.fillStyle = color(b.site, .9); g.textAlign = "center";
+      g.font = `600 ${Math.min(15, b.r / 4)}px system-ui`; g.fillText(b.site, b.x, b.y);
+      g.font = `${Math.min(12, b.r / 5)}px system-ui`; g.fillStyle = "rgba(230,232,238,.6)";
+      g.fillText(b.count + (b.count === 1 ? " article" : " articles"), b.x, b.y + Math.min(17, b.r / 3.4));
+    }
+  }
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    const p = bursts[i], k = (now - p.t) / 600;
+    if (k >= 1) { bursts.splice(i, 1); continue; }
+    g.strokeStyle = color(p.site, 1 - k); g.lineWidth = 2;
+    g.beginPath(); g.arc(p.x, p.y, p.r + k * 40, 0, 7); g.stroke();
+    for (let s = 0; s < 10; s++) {
+      const a = s / 10 * 6.283, d = p.r + k * 70;
+      g.fillStyle = color(p.site, 1 - k);
+      g.beginPath(); g.arc(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, 2.5 * (1 - k), 0, 7); g.fill();
+    }
+  }
+  while (recent.length && recent[0] < now - 60e3) recent.shift();
+  document.getElementById("n").textContent = total.toLocaleString();
+  document.getElementById("sites").textContent = bubbles.size;
+  document.getElementById("rate").textContent = recent.length;
+  paused.hidden = !waiting.length;
+  document.getElementById("waiting").textContent = waiting.length;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// The feed: the last hour first, then live. EventSource reconnects by
+// itself; articles already shown are skipped.
+const dot = document.getElementById("dot");
+const es = new EventSource("events");
+es.onopen = () => dot.classList.add("on");
+es.onerror = () => dot.classList.remove("on");
+es.onmessage = e => add(JSON.parse(e.data));
+</script>
+</body>
+</html>

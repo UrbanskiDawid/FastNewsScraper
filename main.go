@@ -35,6 +35,7 @@ func main() {
 	flag.IntVar(&c.fetchers, "fetchers", 512, "requests in flight at most")
 	flag.IntVar(&c.parsers, "parsers", runtime.NumCPU(), "responses parsed at once at most")
 	flag.StringVar(&c.clickhouse, "clickhouse", os.Getenv("CH_DSN"), "the article store, for the sink: clickhouse://user:password@host:9000/db")
+	flag.StringVar(&c.live, "live", os.Getenv("LIVE_ADDR"), "address to serve the live view on, e.g. :8090; empty: none")
 	flag.StringVar(&c.debug, "debug", "", "address to serve /debug/pprof on, e.g. 127.0.0.1:6060; empty: none")
 	flag.Parse()
 	if err := run(c); err != nil {
@@ -44,8 +45,8 @@ func main() {
 }
 
 type config struct {
-	sites, data, nats, roles, debug, clickhouse string
-	fetchers, parsers                           int
+	sites, data, nats, roles, debug, live, clickhouse string
+	fetchers, parsers                                 int
 }
 
 func run(c config) error {
@@ -87,6 +88,9 @@ func run(c config) error {
 	}
 	if has("parser") {
 		g.Go(func() error { return runParsers(ctx, b, c.parsers) })
+	}
+	if c.live != "" {
+		g.Go(func() error { return serveLive(ctx, b, c.live) })
 	}
 	if has("sink") {
 		if c.clickhouse == "" {

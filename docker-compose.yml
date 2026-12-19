@@ -66,8 +66,11 @@ services:
       OO_ORG: default
       OO_USER: ${OO_USER}
       OO_TOKEN: ${OO_TOKEN}
+      LIVE_ADDR: ":8090" # the live view: articles as they are found
     volumes:
       - ./data:/data
+    ports:
+      - "127.0.0.1:${LIVE_PORT:-8090}:8090"
     logging:
       driver: json-file
       options: { max-size: "50m", max-file: "5" }
