@@ -22,7 +22,6 @@ import (
 	"syscall"
 	"time"
 
-	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -97,34 +96,9 @@ func run(c config) error {
 		g.Go(func() error { return runParsers(ctx, b, c.parsers) })
 	}
 	if has("sink") {
-		ref, err := newRef(start, sites, c.data)
-		if err != nil {
-			return err
-		}
-		g.Go(func() error { ref.run(ctx, reportRef); return nil })
-		g.Go(func() error { return runSink(ctx, b, c.data, ref) })
+		g.Go(func() error { return runSink(ctx, b, c.data) })
 	}
 	return g.Wait()
-}
-
-var (
-	refFound, _ = meter.Float64Gauge("crawler.reference.found_ratio", metricDesc("Of the articles Google News listed, the share we reported too"))
-	refLead, _  = meter.Float64Gauge("crawler.reference.lead", metric.WithUnit("min"), metricDesc("Median of Google News' first listing − our report; positive: we were faster"))
-	refItems, _ = meter.Int64Gauge("crawler.reference.items", metricDesc("Google News articles in the comparison window"))
-)
-
-// reportRef reports one site's comparison with Google News.
-func reportRef(st RefStats) {
-	ctx, a := context.Background(), metric.WithAttributes(attrSite(st.Site))
-	refItems.Record(ctx, int64(st.Items), a)
-	if st.Items >= refMinItems {
-		refFound.Record(ctx, st.FoundPct/100, a)
-	}
-	if st.LeadN >= refMinLead {
-		refLead.Record(ctx, st.LeadMin, a)
-	}
-	slog.Info("reference", "site", st.Site, "items", st.Items, "found", st.Found, "found_pct", st.FoundPct,
-		"lead_n", st.LeadN, "lead_p50_min", st.LeadMin, "pending", st.Pending)
 }
 
 // readSites reads the site list: "domain rpm" per line, # comments; further

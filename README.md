@@ -2,8 +2,8 @@
 
 Finds new articles on the sites in `sites.txt` as soon as they are published,
 within each site's request budget, and writes each one parsed. It is built
-to be watched: every request and every article is traced, timed stage by
-stage, and measured against Google News.
+to be watched: every request and every article is traced and timed stage by
+stage.
 
 v3 ("strip"): v2's hand-written plumbing replaced by libraries, the
 sequential per-site worker replaced by a pipeline on NATS JetStream, and
@@ -41,7 +41,7 @@ go test ./...            # includes an offline end-to-end test (-short skips it)
                 │ parsed.<site> → Scheduler: dedupe (Pebble), queue articles, learn
                 │ article.<site>
                 ▼
-           [ARTICLES] → Sink: articles.jsonl, article metrics, Google News comparison
+           [ARTICLES] → Sink: articles.jsonl, article metrics
 ```
 
 - **Never blocked by HTTP.** A site's loop waits only on its budget. At a grant it
@@ -172,9 +172,7 @@ from a fixed registry (`stages.go`). One primitive (`obs.go`: `startStage` / `en
 - Go runtime metrics. `-debug 127.0.0.1:6060` serves `/debug/pprof`.
 
 **Outcome metrics:**
-- `crawler.articles {class, kind, site}`;
-- `crawler.reference.found_ratio`, `.lead` (minutes), `.items {site}`: against
-  Google News.
+- `crawler.articles {class, kind, site}`.
 
 **Traces:** one trace per request. It starts at the budget grant and follows the
 request through bus, fetch, parse and ingest, across processes (trace context in
@@ -184,7 +182,6 @@ NATS headers). An article's trace links to the poll trace that discovered it.
 - `request`: every field of a round trip;
 - `found`: a new link;
 - `article`: a reported article;
-- `reference`: a Google News comparison;
 - discovery decisions (`source found`, `candidate rejected`, …).
 
 High-cardinality values (URLs) live only in logs and spans, never in metric
@@ -220,7 +217,6 @@ per site:
 | path | what |
 |---|---|
 | `articles.jsonl` | one line per fetched article (below) |
-| `gnews.jsonl` | Google News items with their first sighting (the comparison's memory) |
 | `pebble/` | each site's state and seen URL keys |
 | `nats/` | the streams (RESULTS keeps 24 h of raw responses) and the run start |
 
@@ -232,17 +228,6 @@ An article line has these fields:
 - `source`, `source_kind`, `source_title`;
 - `source_prev_at`, `discovered_at`, `granted_at`, `fetched_at`, `reported_at`;
 - `trace_id`.
-
-## Google News comparison (`gnews.go`, evaluation only)
-
-- Every 5 minutes it asks Google News RSS for `site:<domain> when:1h`, 3 s apart.
-- Its client refuses every host but news.google.com, so it never spends a crawled
-  site's budget.
-- Items are matched with our articles by normalised title keys.
-- **found %:** the share of the items Google News first listed 6 h to 30 min ago
-  (published during the run) that we reported too.
-- **lead:** the median of (Google's first listing − our report), in minutes. Positive
-  means we were faster.
 
 ## Known gaps and next steps
 

@@ -556,52 +556,11 @@ See #11: one agent covered both. In short:
 - Sightings give fair first-source credit.
 - The dashboards report p50 [lo–hi] over all articles, plus a pipeline latency from discovery to report.
 
-### 15. Google News reference (`gnews.go`)
-- **Matching:** normalised title keys (whole title, and cut at the first and last separator), with keys under 8 characters dropped. Filters: `headline()`, repeated titles, templated tails (`titleTail`, at least 3 shared). Window: 6 h down to 30 min ago. Thresholds: at least 10 items, at least 10 leads.
-- **Editions:** the hard-coded tables `siteEditions` and `tldEditions` (`gnews.go:447-461`).
-- Found % treats Google's set as the truth. Title drift (headlines edited after publication) shows up as "missed".
-
-**Industry best practice:**
-- **Google News RSS search is undocumented.**
-  - `when:` takes h/d/m. Each answer holds **at most 100 items**, with no pagination. `hl`/`gl`/`ceid` choose the edition.
-  - sina (p90 625/h) and indiatimes (271/h) can exceed 100 items an hour, so their reference set is silently cut off.
-  - [newscatcher](https://newscatcherapi.com/blog/google-news-rss-search-parameters-the-missing-documentaiton), [FiveFilters](https://www.fivefilters.org/?p=3885)
-- **`pubDate`'s meaning is undocumented.** Treat it as a second clock, not as Google's first listing. [Apify](https://apify.com/devilscrapes/google-news-scraper.md)
-- **The publisher URL can be recovered from Google's link.**
-  - Old `CBMi…` ids are base64 protobuf that decode offline.
-  - New `AU_yqL…` ids (since July 2024) take `GET /rss/articles/{id}` then `POST batchexecute?rpcids=Fbv4je`. This is undocumented and 429-prone.
-  - [gist](https://gist.github.com/huksley/bc3cb046157a99cd9d1517b32f91a99e), [GoogleNewsDecoder](https://hexdocs.pm/google_news_decoder/GoogleNewsDecoder.html)
-- **Near-duplicate titles:** character-shingle Jaccard (about 0.8 on trigrams; bigrams for CJK), and MinHash/LSH at scale. Short headlines and paraphrases are the weak spots. [Lyra](https://mattilyra.github.io/2017/05/23/document-deduplication-with-lsh.html), [arXiv 2210.04261](https://arxiv.org/abs/2210.04261)
-- **GDELT DOC 2.0** (`domain:`, ArtList, a `seendate` per article, updated every 15 min, no key) can serve as a second reference. It is Western-biased with known gaps. [GDELT DOC 2.0](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/)
-- **Benchmarks match by URL,** and score freshness by time-decayed value. [WeBrowse](https://arxiv.org/pdf/1602.06678), [Timely crawling](https://arxiv.org/pdf/1307.6080)
-
-**Suggested improvement:** (M overall; steps 1, 3, 4 and 5 are S, the resolver and GDELT are M)
-1. **`parseGNews`:** read `<link>`/`<guid>` into a `GID`. Flag `Capped` when an answer has 95 or more items.
-2. **`resolveGID`:**
-   - Decode `CBMi` offline. Batch `AU_yqL` ids, about 10 per call.
-   - Resolve only items still unmatched by title at `refMargin`. One call every 20–30 s, and stop at the first 429.
-   - Persist the URL in gnews.jsonl. Both calls go to news.google.com, so `onlyHost` still holds.
-3. **`addOurs`/`match`:** index our URL and canonical (normalised) and match by URL first, then by title keys.
-4. **`fuzzyMatch`:**
-   - Trigram Jaccard ≥ 0.75 (bigrams for CJK), at least 12 runes, within 12 h.
-   - Report it as a separate `found_fuzzy` and leave found_pct alone: Jaccard would match the existing city/town negative pair.
-5. **`RefStats`:**
-   - Split into found_url, found_title, found_fuzzy, missed_url and unresolved.
-   - Log miss URLs, not titles.
-   - Add `lead_pub`.
-6. **Optional:** a GDELT client on its own guarded host. A three-way overlap estimates what Google itself misses, which weakens the "Google is ground truth" assumption.
-
-**Effect:**
-- Edited headlines, title/h1 mismatches and CJK separator quirks become matches. A few points of found % move from false misses to found (an estimate), and more sites reach the lead threshold.
-- `Capped` shows when sina's and indiatimes' found % comes from a truncated sample.
-
-**Validate:**
-- Replay gnews.jsonl and articles.jsonl offline under title only / URL+title / plus fuzzy.
-- Hand-label 50 cases of each new match type.
-- Unit tests: a CBMi decode, URL normalisation pairs, a fuzzy positive, the negative pair still unmatched.
+### 15. Google News reference: removed
+The Google News comparison (`gnews.go`) is gone in v3. Where this file still says "found %" or "lead", read: no reference metric yet; judge changes by latency and new-article counts.
 
 ## E. Per-site knowledge, scattered and hard-coded
-- `sites.txt` carries only the domain and rpm. Site-specific knowledge lives in code comments and tables: bbc, chosun, ce.cn, antaranews and hurriyet in `discover.go`/`worker.go`/`article.go`, and `siteEditions` in `gnews.go`.
+- `sites.txt` carries only the domain and rpm. Site-specific knowledge lives in code comments and tables: bbc, chosun, ce.cn, antaranews and hurriyet in `discover.go`/`worker.go`/`article.go`.
 - There is no per-site profile (timezone, article URL pattern, best source, overrides) that is learned or set by hand, and no per-site report of what discovery decided and why.
 
 **Industry best practice:**

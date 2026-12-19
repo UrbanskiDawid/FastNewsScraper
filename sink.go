@@ -15,11 +15,11 @@ import (
 
 var articlesReported, _ = meter.Int64Counter("crawler.articles", metricDesc("Articles reported, by class and source kind"))
 
-// runSink writes every article record to articles.jsonl (the product),
-// hands it to the Google News comparison, and reports it: one wide
+// runSink writes every article record to articles.jsonl (the product) and
+// reports it: one wide
 // "article" event, and for a new article where its time went, as the
 // article.* stages of its trace.
-func runSink(ctx context.Context, b *bus, dir string, ref *Ref) error {
+func runSink(ctx context.Context, b *bus, dir string) error {
 	write, err := appender[Record](filepath.Join(dir, "articles.jsonl"))
 	if err != nil {
 		return err
@@ -27,7 +27,6 @@ func runSink(ctx context.Context, b *bus, dir string, ref *Ref) error {
 	return consume(ctx, b, streamArticles, "sink", 1, func(ctx context.Context, site string, r Record) {
 		ctx, st := startStage(ctx, stSink, attrSite(site))
 		write(r)
-		ref.addOurs(r)
 		articlesReported.Add(ctx, 1, metric.WithAttributes(attrSite(site), attrKind(r.SourceKind), attribute.String("class", r.Class)))
 		if r.Class == "new" {
 			r.segments(ctx)

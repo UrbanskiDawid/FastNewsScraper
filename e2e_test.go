@@ -73,12 +73,11 @@ func TestEndToEnd(t *testing.T) {
 	}
 	defer st.Close()
 	sites := []Site{{Domain: "x.test", RPM: 600}}
-	ref, _ := newRef(start, sites, dir)
 	var roles sync.WaitGroup
 	roles.Go(func() { runScheduler(ctx, b, st, sites, start, false) })
 	roles.Go(func() { runFetchers(ctx, b, 8, client) })
 	roles.Go(func() { runParsers(ctx, b, 2) })
-	roles.Go(func() { runSink(ctx, b, dir, ref) })
+	roles.Go(func() { runSink(ctx, b, dir) })
 
 	var rec Record
 	for rec.URL == "" && ctx.Err() == nil {
