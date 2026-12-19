@@ -61,3 +61,19 @@ func TestScheduler(t *testing.T) {
 		t.Errorf("articles sent %v, want only the allowed one", sent)
 	}
 }
+
+// A moved robots.txt is asked again where it moved to, and its rules are
+// the first host's.
+func TestRobotsMoved(t *testing.T) {
+	s, ctx, now := newSite(Site{Domain: "x.com", RPM: 6}, nil), context.Background(), time.Now()
+	first, _ := s.next(now)
+	s.apply(ctx, Parsed{Task: first, Status: 301, Location: "http://x.com/robots.txt"})
+	moved, ok := s.next(now)
+	if !ok || moved.Kind != kindRobots || moved.URL != "http://x.com/robots.txt" || moved.For != "x.com" {
+		t.Fatalf("after the redirect sent %+v, want the moved robots.txt", moved)
+	}
+	s.apply(ctx, Parsed{Task: moved, Status: 200, Robots: []byte("User-agent: *\nDisallow: /\n")})
+	if task, ok := s.next(now); ok {
+		t.Errorf("robots.txt disallows everything, but sent %+v", task)
+	}
+}

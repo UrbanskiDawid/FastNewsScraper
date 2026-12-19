@@ -81,6 +81,7 @@ type site struct {
 	queue   []Task                           // new articles to fetch, newest last
 	seen    map[string]bool                  // link keys
 	robots  map[string]*robotstxt.RobotsData // by host; nil: asked, no answer yet
+	moved   map[string]Task                  // by host: where its robots.txt moved, to ask next
 	turn    int
 	queued  atomic.Int64 // for the gauge
 }
@@ -88,7 +89,7 @@ type site struct {
 func newSite(d Site, send func(context.Context, Task) error) *site {
 	s := &site{Site: d, send: send, budget: budget{rpm: d.RPM, setupUntil: time.Now().Add(setupFor)},
 		sources: []*source{{URL: "https://" + cmp.Or(d.Home, d.Domain) + "/", Kind: kindHome}},
-		seen:    map[string]bool{}, robots: map[string]*robotstxt.RobotsData{}}
+		seen:    map[string]bool{}, robots: map[string]*robotstxt.RobotsData{}, moved: map[string]Task{}}
 	trackQueue("articles", d.Domain, func(context.Context) (int64, int64, time.Time) { return s.queued.Load(), 0, time.Time{} })
 	return s
 }
@@ -161,6 +162,10 @@ func (s *site) allowed(t Task) (Task, bool) {
 		if t.Kind == kindArticle {
 			s.queue = append(s.queue, t)
 		}
+		if next, ok := s.moved[host]; ok {
+			delete(s.moved, host)
+			return next, true
+		}
 		if asked {
 			return Task{}, false
 		}
@@ -198,8 +203,16 @@ func (s *site) apply(ctx context.Context, p Parsed) {
 }
 
 // robotsRead keeps a host's robots.txt (none usable: everything allowed).
-// The sitemaps the homepage host's names become sources.
+// A moved one is asked again at its new address, up to maxHops, and its
+// rules are the first host's. The sitemaps the homepage host's names
+// become sources.
 func (s *site) robotsRead(p Parsed) {
+	host := cmp.Or(p.For, hostOf(p.URL))
+	if p.Location != "" && p.Hop+1 < maxHops {
+		s.moved[host] = Task{Site: s.Domain, Kind: kindRobots, URL: p.Location, Hop: p.Hop + 1, For: host}
+		slog.Info("robots.txt moved", "site", s.Domain, "host", host, "url", p.Location)
+		return
+	}
 	status := p.Status
 	if status/100 != 2 {
 		status = 404
@@ -208,7 +221,6 @@ func (s *site) robotsRead(p Parsed) {
 	if err != nil {
 		r, _ = robotstxt.FromStatusAndBytes(404, nil)
 	}
-	host := hostOf(p.URL)
 	s.robots[host] = r
 	if host == hostOf(s.sources[0].URL) {
 		for _, m := range r.Sitemaps {

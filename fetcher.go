@@ -23,6 +23,7 @@ type Task struct {
 	Kind    string    `json:"kind"` // robots, home, feed, sitemap or article
 	URL     string    `json:"url"`
 	Hop     int       `json:"hop,omitempty"`
+	For     string    `json:"for,omitempty"` // a moved robots.txt: the host its rules are for
 	Granted time.Time `json:"granted"`
 	Article *Found    `json:"article,omitempty"`
 }
