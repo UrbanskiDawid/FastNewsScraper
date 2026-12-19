@@ -1,104 +1,189 @@
 # newscrawler
 
-Finds new articles on the sites in `sites.txt` within each site's request
-budget, stores each one parsed in ClickHouse, and traces and measures every
-step through OpenTelemetry.
+**Fresh news from around the world, the moment it's published, and you can watch every step.**
 
-This is the **minimal skeleton** for the design-and-test phase: every rule
-is the simplest that works, and every step is observable. IMPORTANT.md lists
-what to design next.
+newscrawler keeps an eye on news sites in 14 countries and 9 languages. It
+picks up each new article within minutes, reads it, and saves it, ready to
+search. It stays polite to every site it visits. And it doesn't work like a
+black box: you can see what it's doing, live, down to a single request.
 
-## Run
+![The live view: one circle per news site, newest articles streaming in on the right](docs/img/live.gif)
 
-```sh
-./deploy.sh              # here: creates .env once, then docker compose up -d --build
-./deploy.sh user@host    # copies to ~/newscrawler on the host and starts it there
-CH_DSN=clickhouse://crawler:pw@127.0.0.1:9000/default go run .   # without Docker: no telemetry export
-go test ./...            # offline, end to end included; with CH_DSN also the ClickHouse test
-```
+<sub>The live view opening: sites with no recent news pop, the rest inflate to their share of the news, and new articles drop in on the right as they're found.</sub>
 
-- OpenObserve (telemetry): `http://127.0.0.1:5081`, login `OO_USER` / `OO_PASSWORD` in `.env`.
-- ClickHouse (articles): `http://127.0.0.1:8123/play`, login `crawler` / `CH_PASSWORD` in `.env`.
-- Flags: `-sites`, `-data` (the embedded NATS store), `-nats URL` (an external server),
-  `-roles scheduler,fetcher,parser,sink`, `-fetchers`, `-parsers`, `-clickhouse`, `-debug` (pprof).
+---
 
-## Pipeline
+## What you get
 
-```
- Scheduler: one loop per site — wait for budget → choose → publish task
-     │ task.<site>                       ▲ parsed.<site>
-     ▼                                   │
- [TASKS] → Fetchers: one GET each, redirects not followed
-                │ result.<site>
-                ▼
-           [RESULTS] (24 h, 4 GB) → Parsers: robots | sitemap | feed | page | article
-                                      │ article.<site>
-                                      ▼
-                                 [ARTICLES] → Sink → ClickHouse table articles
-```
+- 📰 **Every new article, structured.** Title, full text, language, publish time,
+  where it was found, and when it arrived.
+- ⚡ **Fast.** Feeds, sitemaps and homepages are checked continuously, so new
+  articles turn up in minutes, not hours.
+- 🌍 **Worldwide out of the box.** Sina, Chosun, BBC, Hürriyet, Youm7, El Mundo,
+  CNN Brasil, Mediapart, Zaobao and 10 more. Adding a site takes one line.
+- 🤝 **Polite by design.** Each site has its own request limit, and `robots.txt`
+  is always obeyed. Sites see a well-behaved visitor, not a flood.
+- 🔭 **Fully observable.** Live page, dashboards, logs and request-level traces,
+  all included and running from minute one.
+- 📦 **One command to run.** `./deploy.sh` starts everything on your laptop or
+  on a server.
 
-**The scheduler** (`scheduler.go`, `budget.go`) for each site:
-- **Budget:** one request a second for the first 10 minutes, then one every 60/rpm s.
-- **Each grant**, in order:
-  1. a host's robots.txt, before anything else goes to that host;
-  2. every 2nd grant, the newest queued article;
-  3. otherwise, the source polled longest ago.
+---
 
-  When robots.txt allows nothing yet, the grant goes unused.
-- **Sources:** the homepage, the feeds its `<head>` names, the sitemaps the homepage
-  host's robots.txt lists, and a sitemap index's children. At most 10 per site.
-- **New articles:** a source's first read is a baseline. Afterwards, every link no
-  source showed before is queued. Seen links are kept in memory, so a restart
-  starts over.
-- **Redirects:** a source moves to its new address; an article is queued there,
-  for up to 5 hops.
-- **robots.txt:** `Disallow` is obeyed. A robots.txt that doesn't answer 2xx allows
-  everything.
+## Watch the news arrive
 
-## Observability
+Open the **live view** and the world's news streams past. On the left, every
+site is a circle. Each new article pumps its site's circle up, quiet sites
+slowly deflate, and a site that goes silent for long enough pops. On the right
+is a timeline of every article as it's found, newest on top, up to 10,000 of
+them. Point at the list and it holds still, so you can open anything that
+catches your eye.
 
-One primitive (`obs.go`) records every stage in `stages.go` the same way:
-- a span in the request's trace;
-- `crawler.stage.duration` (histogram, with exemplars);
-- `crawler.stage.count`;
-- `crawler.stage.inflight`.
+![The live view on a wide screen](docs/img/live.jpg)
 
-All three metrics carry the labels `{stage, outcome, kind, site}`.
+Over a few minutes you can see which newsrooms are busiest: here Sina, Hoodline
+and Habertürk lead, while smaller sites tick along.
 
-| stages | what |
-|---|---|
-| `budget.wait` → `schedule.decide` → `bus.tasks` | a grant becomes a task |
-| `fetch` (`fetch.dns`, `.connect`, `.tls`, `.ttfb`, `.body`) → `bus.results` | one round trip |
-| `parse` → `bus.parsed` → `ingest` | what it held, back to the scheduler |
-| `bus.articles` → `sink.write` | an article stored |
-| `article.discovery`, `article.delivery` | published → found, and found → stored |
+![Close-up of the site circles](docs/img/live-circles.png)
 
-Also exported:
-- **Gauges:** `crawler.queue.depth` (bus streams, each site's article queue) and
-  `crawler.resource.used/capacity` (fetch and parse slots).
-- **Counter:** `crawler.articles {site, kind}`.
-- **Logs:** wide `request`, `found`, `source added` and `article` events, carrying
-  trace ids.
-- **Go runtime metrics.**
+---
 
-One trace covers one request, across roles: the trace context travels in NATS
-headers. Telemetry never blocks the crawler: queues drop when full, and
-exporters time out.
+## See how it's doing, at a glance
 
-## Output: ClickHouse table `articles`
+A ready-made dashboard opens with a plain-language guide: what a "stage" is,
+what a "queue" is, and what to look for. Every chart has a short note above
+it, so you don't need to be an engineer to read it.
 
-The columns:
-- site, url, canonical, title, description, language, text;
-- published_at (the page's, else the source's);
-- source, source_kind;
-- discovered_at, fetched_at, stored_at, trace_id.
+![The dashboard: a reading guide, then work per minute and requests per site](docs/img/dashboard-top.jpg)
 
-The sink inserts asynchronously: ClickHouse batches the rows. A bus message is
-acked once its row is stored, so while ClickHouse is down, articles wait in
-ARTICLES (kept 7 days).
+**How much work, and how fast.** Every step of the job, from waiting for a
+site's go-ahead to saving the article, reports how often it runs and how long
+it takes. Each download is broken into its parts: finding the server,
+connecting, encryption, waiting for the reply, and receiving the page.
+
+![Step latency and the download breakdown](docs/img/dashboard-latency.jpg)
+
+**Where it's waiting.** Waiting lines between the workers and how busy each
+worker is show the bottleneck straight away. A line that keeps growing means
+the worker after it can't keep up.
+
+![Waiting lines and busy workers](docs/img/dashboard-queues.jpg)
+
+**How late, and what failed.** How long after publishing an article is spotted
+and saved, plus failed downloads per site. One site refusing every request
+stands out immediately.
+
+![Article delays and failed downloads per site](docs/img/dashboard-delays-errors.jpg)
+
+---
+
+## Zoom in on one site
+
+Pick a site at the top, and every chart shows just that site. Here it's
+`sina.com.cn`: its request rate against its limit, and a download breakdown
+showing exactly where each request spends its time.
+
+![The dashboard filtered to sina.com.cn](docs/img/dashboard-site.jpg)
+
+---
+
+## Follow a single article
+
+Every article leaves a trail. Its log entry says where it came from, when it
+was published, when it was found and when it was saved:
+
+![One article's log entry](docs/img/logs-article.jpg)
+
+One click on **View Trace** shows that article's whole journey: waiting for
+the site's go-ahead, the download (with its reply time), reading the page, the
+hand-offs between workers, and saving. Fifteen steps, each timed.
+
+![The trace of one article, step by step](docs/img/trace.jpg)
+
+---
+
+## Every article, ready to query
+
+Articles go straight into a database built for analytics. Ask anything with
+plain SQL in the browser:
 
 ```sql
-SELECT site, count() FROM articles GROUP BY site;
-SELECT site, quantile(0.5)(dateDiff('second', published_at, stored_at)) AS p50_s
-FROM articles WHERE stored_at > now() - INTERVAL 1 DAY GROUP BY site;
+-- Who publishes the most, and in how many languages?
+SELECT site, count() AS articles, uniq(language) AS languages, max(stored_at) AS latest_article
+FROM articles GROUP BY site ORDER BY articles DESC;
 ```
+
+![Articles per site, answered in 0.01 seconds](docs/img/clickhouse-sites.jpg)
+
+```sql
+-- The newest headline from every site
+SELECT stored_at, site, language, title
+FROM articles ORDER BY stored_at DESC LIMIT 1 BY site;
+```
+
+![The newest headline from each of 18 sites, in 8 languages](docs/img/clickhouse-latest.jpg)
+
+Or search the full text of every article:
+`SELECT site, title FROM articles WHERE text ILIKE '%election%'`.
+
+---
+
+## Run it
+
+You need Docker.
+
+```sh
+./deploy.sh              # start everything here
+./deploy.sh user@server  # or copy it to a server and start it there
+```
+
+That's it. `deploy.sh` creates the logins once, starts the crawler, the article
+database and the monitoring, and sets up the dashboard. It prints where to
+open each part:
+
+| What | Where |
+|---|---|
+| Live view | http://127.0.0.1:8090 |
+| Dashboards, logs and traces | http://127.0.0.1:5081 |
+| Article database (SQL in the browser) | http://127.0.0.1:8123/play |
+
+Everything listens on the machine itself only. To reach it from your other
+devices, put it on your private network with
+[Tailscale](https://tailscale.com): `tailscale serve --bg --https 8090 http://127.0.0.1:8090`.
+
+Want different sites? Edit [`sites.txt`](sites.txt): one site per line, with
+how many requests a minute it may get.
+
+---
+
+## Built on great open source
+
+newscrawler is a small Go program that stands on the shoulders of excellent
+open-source projects. Huge thanks to them all.
+
+| Project | What it does here |
+|---|---|
+| [**NATS JetStream**](https://nats.io) | The message bus between the workers. Work survives restarts, and each worker runs at its own pace. Runs embedded inside the crawler. |
+| [**ClickHouse**](https://clickhouse.com) | Stores every article, compressed, and answers questions across all of them in milliseconds. |
+| [**OpenObserve**](https://openobserve.ai) | One place for the dashboards, logs and traces, in a single lightweight container. |
+| [**OpenTelemetry**](https://opentelemetry.io) | The open standard every measurement, log line and trace is recorded in, so the data isn't tied to any one tool. |
+| [**Go**](https://go.dev) | The crawler itself: one small, fast, static binary. |
+| [**Docker Compose**](https://docs.docker.com/compose/) | Starts the whole stack with one command. |
+| [**Tailscale**](https://tailscale.com) | Optional: private, encrypted access to the web pages from anywhere. |
+
+And the Go libraries that do the heavy lifting:
+[go-trafilatura](https://github.com/markusmobius/go-trafilatura) (article text extraction),
+[go-htmldate](https://github.com/markusmobius/go-htmldate) (publish dates),
+[gofeed](https://github.com/mmcdole/gofeed) (RSS and Atom),
+[goquery](https://github.com/PuerkitoBio/goquery) (HTML),
+[robotstxt](https://github.com/temoto/robotstxt) (robots.txt),
+[purell](https://github.com/PuerkitoBio/purell) (URL normalisation),
+[clickhouse-go](https://github.com/ClickHouse/clickhouse-go) and
+[nats.go](https://github.com/nats-io/nats.go).
+
+---
+
+## Under the hood
+
+How the pipeline works, every measurement, the dashboard internals and the
+article table are described in [**docs/TECHNICAL.md**](docs/TECHNICAL.md).
