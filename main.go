@@ -126,7 +126,8 @@ func readSites(path string) ([]Site, error) {
 		if rpm < 1 {
 			return nil, fmt.Errorf("%s:%d: want: domain rpm", path, i+1)
 		}
-		out = append(out, Site{Domain: strings.ToLower(f[0]), RPM: rpm})
+		home := strings.ToLower(f[0]) // as typed in a browser: www.x.com is x.com, its homepage on www
+		out = append(out, Site{Domain: strings.TrimPrefix(home, "www."), Home: home, RPM: rpm})
 	}
 	return out, nil
 }

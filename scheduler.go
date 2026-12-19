@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"net/url"
@@ -24,6 +25,7 @@ import (
 // Site is one line of the site list.
 type Site struct {
 	Domain string // covers all of its subdomains
+	Home   string // the homepage's host; "": the domain
 	RPM    int    // steady-state requests per minute
 }
 
@@ -85,7 +87,7 @@ type site struct {
 
 func newSite(d Site, send func(context.Context, Task) error) *site {
 	s := &site{Site: d, send: send, budget: budget{rpm: d.RPM, setupUntil: time.Now().Add(setupFor)},
-		sources: []*source{{URL: "https://" + d.Domain + "/", Kind: kindHome}},
+		sources: []*source{{URL: "https://" + cmp.Or(d.Home, d.Domain) + "/", Kind: kindHome}},
 		seen:    map[string]bool{}, robots: map[string]*robotstxt.RobotsData{}}
 	trackQueue("articles", d.Domain, func(context.Context) (int64, int64, time.Time) { return s.queued.Load(), 0, time.Time{} })
 	return s
