@@ -1,0 +1,719 @@
+{
+  "version": 8,
+  "title": "newscrawler",
+  "description": "The crawler works like a factory line. Each step of the work is a STAGE: waiting for permission to visit a site, downloading a page, reading it, saving an article. Between the workers there are WAITING LINES (the bus queues), where finished work waits for the next worker. If a line keeps growing, the worker after it is too slow. Pick sites at the top to see only them.",
+  "defaultDatetimeDuration": {
+    "type": "relative",
+    "relativeTimePeriod": "1h",
+    "startTime": null,
+    "endTime": null
+  },
+  "defaultRefreshInterval": 60,
+  "variables": {
+    "showDynamicFilters": false,
+    "list": [
+      {
+        "type": "query_values",
+        "name": "site",
+        "label": "Site",
+        "multiSelect": true,
+        "query_data": {
+          "stream_type": "metrics",
+          "stream": "crawler_stage_count",
+          "field": "site",
+          "max_record_size": 100
+        },
+        "selectAllValueForMultiSelect": "all",
+        "options": [],
+        "value": null
+      }
+    ]
+  },
+  "tabs": [
+    {
+      "tabId": "default",
+      "name": "Overview",
+      "panels": [
+        {
+          "id": "text_0",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "**How to read this dashboard.** The crawler works like a factory line.\n\n- A **stage** is one step of the work: waiting for permission to visit a site, downloading a page, reading it, saving an article.\n- A **bus queue** is a waiting line between two workers: finished work waits there for the next worker. A line that keeps growing means the worker after it is too slow.\n\nPick sites in the **Site** box at the top to see only them. Each chart has a short note above it.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 0,
+            "y": 0,
+            "w": 192,
+            "h": 12,
+            "i": 1
+          }
+        },
+        {
+          "id": "text_1",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "How much work each step finishes per minute. A 'step' (stage) is one piece of the job, like downloading a page or saving an article. 'ok' means it worked, 'error' means it failed, 'skipped' means there was nothing to do. A line dropping to zero means that step stopped.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 0,
+            "y": 12,
+            "w": 96,
+            "h": 7,
+            "i": 2
+          }
+        },
+        {
+          "id": "panel_1",
+          "type": "line",
+          "title": "Stage throughput (per minute)",
+          "description": "How much work each step finishes per minute. A 'step' (stage) is one piece of the job, like downloading a page or saving an article. 'ok' means it worked, 'error' means it failed, 'skipped' means there was nothing to do. A line dropping to zero means that step stopped.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [
+            {
+              "query": "sum by (stage, outcome) (rate(crawler_stage_count{site=~\"{{site:pipe}}\"}[5m])) * 60",
+              "customQuery": true,
+              "fields": {
+                "stream": "crawler_stage_count",
+                "stream_type": "metrics",
+                "x": [],
+                "y": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{stage} {outcome}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 19,
+            "w": 96,
+            "h": 18,
+            "i": 3
+          }
+        },
+        {
+          "id": "text_2",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "How many pages we download from each site per minute. Every site has a polite limit, so this shows how much of that allowance we use.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 96,
+            "y": 12,
+            "w": 96,
+            "h": 7,
+            "i": 4
+          }
+        },
+        {
+          "id": "panel_2",
+          "type": "line",
+          "title": "Requests per site (per minute)",
+          "description": "How many pages we download from each site per minute. Every site has a polite limit, so this shows how much of that allowance we use.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [
+            {
+              "query": "sum by (site) (rate(crawler_stage_count{stage=\"fetch\", site=~\"{{site:pipe}}\"}[5m])) * 60",
+              "customQuery": true,
+              "fields": {
+                "stream": "crawler_stage_count",
+                "stream_type": "metrics",
+                "x": [],
+                "y": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{site}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 96,
+            "y": 19,
+            "w": 96,
+            "h": 18,
+            "i": 5
+          }
+        },
+        {
+          "id": "text_3",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "How long each step takes, in seconds, in the slow cases (95 of 100 are faster). A step that climbs here is where time is being lost. 'budget.wait' is waiting for permission to visit a site again; that one is meant to be slow.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 0,
+            "y": 37,
+            "w": 96,
+            "h": 7,
+            "i": 6
+          }
+        },
+        {
+          "id": "panel_3",
+          "type": "line",
+          "title": "Stage latency p95 (s)",
+          "description": "How long each step takes, in seconds, in the slow cases (95 of 100 are faster). A step that climbs here is where time is being lost. 'budget.wait' is waiting for permission to visit a site again; that one is meant to be slow.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [
+            {
+              "query": "histogram_quantile(0.95, sum by (le, stage) (rate(crawler_stage_duration_bucket{stage!~\"article\\\\..*\", site=~\"{{site:pipe}}\"}[5m])))",
+              "customQuery": true,
+              "fields": {
+                "stream": "crawler_stage_duration_bucket",
+                "stream_type": "metrics",
+                "x": [],
+                "y": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{stage}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 44,
+            "w": 96,
+            "h": 18,
+            "i": 7
+          }
+        },
+        {
+          "id": "text_4",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "Where the time goes in one download: finding the server (DNS), connecting, setting up encryption (TLS), waiting for the first reply (TTFB) and receiving the page (body). When we reuse a connection, the first three take no time.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 96,
+            "y": 37,
+            "w": 96,
+            "h": 7,
+            "i": 8
+          }
+        },
+        {
+          "id": "panel_4",
+          "type": "area-stacked",
+          "title": "Fetch breakdown p50 (s)",
+          "description": "Where the time goes in one download: finding the server (DNS), connecting, setting up encryption (TLS), waiting for the first reply (TTFB) and receiving the page (body). When we reuse a connection, the first three take no time.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [
+            {
+              "query": "histogram_quantile(0.5, sum by (le, stage) (rate(crawler_stage_duration_bucket{stage=~\"fetch\\\\..*\", site=~\"{{site:pipe}}\"}[5m])))",
+              "customQuery": true,
+              "fields": {
+                "stream": "crawler_stage_duration_bucket",
+                "stream_type": "metrics",
+                "x": [],
+                "y": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{stage}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 96,
+            "y": 44,
+            "w": 96,
+            "h": 18,
+            "i": 9
+          }
+        },
+        {
+          "id": "text_5",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "The waiting lines between workers. 'pending' is work waiting to be picked up; 'in_flight' is work being done right now. Short lines are good. A line that keeps growing means the next worker can't keep up.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 0,
+            "y": 62,
+            "w": 96,
+            "h": 7,
+            "i": 10
+          }
+        },
+        {
+          "id": "panel_5",
+          "type": "line",
+          "title": "Bus queues",
+          "description": "The waiting lines between workers. 'pending' is work waiting to be picked up; 'in_flight' is work being done right now. Short lines are good. A line that keeps growing means the next worker can't keep up.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [
+            {
+              "query": "sum by (queue, state) (crawler_queue_depth{queue=~\"bus\\\\..*\"})",
+              "customQuery": true,
+              "fields": {
+                "stream": "crawler_queue_depth",
+                "stream_type": "metrics",
+                "x": [],
+                "y": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{queue} {state}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 69,
+            "w": 96,
+            "h": 18,
+            "i": 11
+          }
+        },
+        {
+          "id": "text_6",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "How busy each kind of worker is, as a share of how many it may run at once. Near 100% means that worker is at its limit and is the bottleneck.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 96,
+            "y": 62,
+            "w": 96,
+            "h": 7,
+            "i": 12
+          }
+        },
+        {
+          "id": "panel_6",
+          "type": "line",
+          "title": "Slots in use (%)",
+          "description": "How busy each kind of worker is, as a share of how many it may run at once. Near 100% means that worker is at its limit and is the bottleneck.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [
+            {
+              "query": "100 * sum by (resource) (crawler_resource_used) / sum by (resource) (crawler_resource_capacity)",
+              "customQuery": true,
+              "fields": {
+                "stream": "crawler_resource_used",
+                "stream_type": "metrics",
+                "x": [],
+                "y": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{resource}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 96,
+            "y": 69,
+            "w": 96,
+            "h": 18,
+            "i": 13
+          }
+        },
+        {
+          "id": "text_7",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "New articles saved per minute, per site. This is the crawler's actual output.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 0,
+            "y": 87,
+            "w": 96,
+            "h": 7,
+            "i": 14
+          }
+        },
+        {
+          "id": "panel_7",
+          "type": "line",
+          "title": "Articles stored (per minute)",
+          "description": "New articles saved per minute, per site. This is the crawler's actual output.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [
+            {
+              "query": "sum by (site) (rate(crawler_articles{site=~\"{{site:pipe}}\"}[5m])) * 60",
+              "customQuery": true,
+              "fields": {
+                "stream": "crawler_articles",
+                "stream_type": "metrics",
+                "x": [],
+                "y": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{site}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 94,
+            "w": 96,
+            "h": 18,
+            "i": 15
+          }
+        },
+        {
+          "id": "text_8",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "New article links found but not downloaded yet, per site. If this keeps growing, we find articles faster than the site's limit lets us fetch them.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 96,
+            "y": 87,
+            "w": 96,
+            "h": 7,
+            "i": 16
+          }
+        },
+        {
+          "id": "panel_8",
+          "type": "line",
+          "title": "Article queue per site",
+          "description": "New article links found but not downloaded yet, per site. If this keeps growing, we find articles faster than the site's limit lets us fetch them.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [
+            {
+              "query": "sum by (site) (crawler_queue_depth{queue=\"articles\", site=~\"{{site:pipe}}\"})",
+              "customQuery": true,
+              "fields": {
+                "stream": "crawler_queue_depth",
+                "stream_type": "metrics",
+                "x": [],
+                "y": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{site}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 96,
+            "y": 94,
+            "w": 96,
+            "h": 18,
+            "i": 17
+          }
+        },
+        {
+          "id": "text_9",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "How late we are, in seconds (typical case). 'discovery': from the moment a site published an article until we spotted it. 'delivery': from spotting it until it was saved.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 0,
+            "y": 112,
+            "w": 96,
+            "h": 7,
+            "i": 18
+          }
+        },
+        {
+          "id": "panel_9",
+          "type": "line",
+          "title": "Article delays p50 (s)",
+          "description": "How late we are, in seconds (typical case). 'discovery': from the moment a site published an article until we spotted it. 'delivery': from spotting it until it was saved.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [
+            {
+              "query": "histogram_quantile(0.5, sum by (le, stage) (rate(crawler_stage_duration_bucket{stage=~\"article\\\\..*\", site=~\"{{site:pipe}}\"}[15m])))",
+              "customQuery": true,
+              "fields": {
+                "stream": "crawler_stage_duration_bucket",
+                "stream_type": "metrics",
+                "x": [],
+                "y": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{stage}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 119,
+            "w": 96,
+            "h": 18,
+            "i": 19
+          }
+        },
+        {
+          "id": "text_10",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "Failed downloads per minute, per site: the site didn't answer, refused us, or returned an error page.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 96,
+            "y": 112,
+            "w": 96,
+            "h": 7,
+            "i": 20
+          }
+        },
+        {
+          "id": "panel_10",
+          "type": "line",
+          "title": "Fetch errors per site (per minute)",
+          "description": "Failed downloads per minute, per site: the site didn't answer, refused us, or returned an error page.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [
+            {
+              "query": "sum by (site) (rate(crawler_stage_count{stage=\"fetch\", outcome=\"error\", site=~\"{{site:pipe}}\"}[5m])) * 60",
+              "customQuery": true,
+              "fields": {
+                "stream": "crawler_stage_count",
+                "stream_type": "metrics",
+                "x": [],
+                "y": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": "{site}"
+              }
+            }
+          ],
+          "layout": {
+            "x": 96,
+            "y": 119,
+            "w": 96,
+            "h": 18,
+            "i": 21
+          }
+        },
+        {
+          "id": "text_11",
+          "type": "markdown",
+          "title": "",
+          "description": "",
+          "markdownContent": "The most recent problems the crawler reported, newest first. Warnings are worth a look; errors mean something failed.",
+          "queryType": "promql",
+          "config": {
+            "show_legends": true,
+            "legends_position": "right",
+            "decimals": 2
+          },
+          "queries": [],
+          "layout": {
+            "x": 0,
+            "y": 137,
+            "w": 192,
+            "h": 7,
+            "i": 22
+          }
+        },
+        {
+          "id": "panel_11",
+          "type": "table",
+          "title": "Latest warnings and errors",
+          "description": "The most recent problems the crawler reported, newest first. Warnings are worth a look; errors mean something failed.",
+          "queryType": "sql",
+          "config": {
+            "show_legends": false
+          },
+          "queries": [
+            {
+              "query": "SELECT _timestamp, severity, site, body, url FROM \"crawler\" WHERE severity IN ('WARN', 'ERROR') ORDER BY _timestamp DESC LIMIT 200",
+              "customQuery": true,
+              "fields": {
+                "stream": "crawler",
+                "stream_type": "logs",
+                "x": [],
+                "y": [],
+                "filter": {
+                  "filterType": "group",
+                  "logicalOperator": "AND",
+                  "conditions": []
+                }
+              },
+              "config": {
+                "promql_legend": ""
+              }
+            }
+          ],
+          "layout": {
+            "x": 0,
+            "y": 144,
+            "w": 192,
+            "h": 36,
+            "i": 23
+          }
+        }
+      ]
+    }
+  ]
+}

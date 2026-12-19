@@ -25,6 +25,7 @@ grep -q '^CH_PASSWORD=' .env || printf 'CH_PASSWORD=%s\n' "$(openssl rand -hex 1
 if [ $# -eq 0 ]; then
   docker compose up -d --build
   docker compose ps
+  ./dashboards/import.sh
 else
   HOST=$1 DIR=newscrawler
   ssh "$HOST" "mkdir -p $DIR/data $DIR/openobserve-data $DIR/clickhouse-data"
@@ -33,7 +34,7 @@ else
   ssh "$HOST" "grep -q '^CH_PASSWORD=' $DIR/.env || grep '^CH_PASSWORD=' >> $DIR/.env" < .env
   ssh "$HOST" "cmp -s - $DIR/.env" < .env ||
     echo "note: the server keeps its own .env (OpenObserve stored that login): ssh $HOST cat $DIR/.env"
-  ssh "$HOST" "cd $DIR && docker compose up -d --build && docker compose ps"
+  ssh "$HOST" "cd $DIR && docker compose up -d --build && docker compose ps && ./dashboards/import.sh"
   echo "UIs through a tunnel: ssh -L 5081:127.0.0.1:5081 -L 8123:127.0.0.1:8123 $HOST"
 fi
 
