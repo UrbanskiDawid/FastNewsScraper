@@ -116,6 +116,20 @@ func TestIngest(t *testing.T) {
 	}
 }
 
+// What a read queued is stored with its seen marks at once, not at the
+// next periodic save: a site started again from the store, without save(),
+// still has it queued.
+func TestIngestSurvivesCrash(t *testing.T) {
+	s, ctx := testSite(t), context.Background()
+	src := s.Sources[0]
+	src.LastOK = t0
+	s.ingest(ctx, src, []Item{{URL: "https://x.com/news/2026/a-story"}}, t0.Add(time.Minute))
+	again := newSite(s.Site, t0, s.store, nil) // no save(): as after a kill
+	if got := queued(again); len(got) != 1 || got[0] != "news/2026/a-story" {
+		t.Fatalf("queued after the crash %v, want the story", got)
+	}
+}
+
 // robots.txt goes first on every host, and what it disallows is dropped.
 func TestRobotsGate(t *testing.T) {
 	s, now := testSite(t), t0.Add(time.Hour)

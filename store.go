@@ -39,14 +39,42 @@ func (pebbleLog) Fatalf(f string, args ...any) {
 	os.Exit(1)
 }
 
-// firstSeen marks URL key k of site as seen at t, and reports whether this
-// is the first time. Not atomic: callers hold the site's lock.
-func (s *store) firstSeen(site, k string, t time.Time) (bool, error) {
-	id := "seen/" + site + "/" + k
-	if _, err := s.get(id); !errors.Is(err, pebble.ErrNotFound) {
+// batch starts a write that commits at once: the seen keys a read found,
+// with the state that queued them.
+func (s *store) batch() *pebble.Batch { return s.db.NewIndexedBatch() }
+
+// firstSeen marks URL key k of site as seen at t in b, and reports whether
+// this is the first time, b's own marks included. Not atomic: callers hold
+// the site's lock.
+func (s *store) firstSeen(b *pebble.Batch, site, k string, t time.Time) (bool, error) {
+	id := []byte("seen/" + site + "/" + k)
+	_, c, err := b.Get(id)
+	if err == nil {
+		c.Close()
+		return false, nil
+	}
+	if !errors.Is(err, pebble.ErrNotFound) {
 		return false, err
 	}
-	return true, s.db.Set([]byte(id), []byte(t.UTC().Format(time.RFC3339)), pebble.NoSync)
+	return true, b.Set(id, []byte(t.UTC().Format(time.RFC3339)), nil)
+}
+
+// commit writes b, and with it site's state v unless nil: then durably, so
+// what was queued survives a crash. Without v, a later durable write
+// carries b along (the log is in order).
+func (s *store) commit(b *pebble.Batch, site string, v any) error {
+	opts := pebble.NoSync
+	if v != nil {
+		j, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		if err := b.Set([]byte("site/"+site), j, nil); err != nil {
+			return err
+		}
+		opts = pebble.Sync
+	}
+	return b.Commit(opts)
 }
 
 // load reads site's state into v; false if there is none yet.

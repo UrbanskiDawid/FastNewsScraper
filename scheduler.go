@@ -408,14 +408,17 @@ func (s *site) source(u string) *Source {
 // articles: links no source has shown before. A source's first answer is
 // its baseline: those links were there before we watched it, so they never
 // count, unless the source dates one after the run start. A link dated more
-// than oldSlack before the start is an old article newly listed.
+// than oldSlack before the start is an old article newly listed. The seen
+// marks and, when it queued any, the site's state are stored as one write.
 func (s *site) ingest(ctx context.Context, src *Source, items []Item, now time.Time) (queued int) {
 	baseline, prev := src.LastOK.IsZero(), src.LastOK
 	poll := propagation.MapCarrier{}
 	otel.GetTextMapPropagator().Inject(ctx, poll)
+	b := s.store.batch()
+	defer b.Close()
 	for i := len(items) - 1; i >= 0; i-- { // the top of a page last: fetched first
 		it := items[i]
-		first, err := s.store.firstSeen(s.Domain, key(it.URL), now)
+		first, err := s.store.firstSeen(b, s.Domain, key(it.URL), now)
 		if err != nil {
 			slog.ErrorContext(ctx, "store", "site", s.Domain, "err", err)
 			return queued
@@ -440,6 +443,13 @@ func (s *site) ingest(ctx context.Context, src *Source, items []Item, now time.T
 			"published", it.Published, "title", it.Title)
 	}
 	src.LastOK = now
+	var state any
+	if queued > 0 {
+		state = &s.siteState
+	}
+	if err := s.store.commit(b, s.Domain, state); err != nil {
+		slog.ErrorContext(ctx, "store", "site", s.Domain, "err", err)
+	}
 	return queued
 }
 

@@ -11,13 +11,14 @@ func TestStoreSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first, _ := s.firstSeen("x.com", "x.com/a", now); !first {
+	b := s.batch()
+	if first, _ := s.firstSeen(b, "x.com", "x.com/a", now); !first {
 		t.Fatal("first sighting not first")
 	}
-	if first, _ := s.firstSeen("x.com", "x.com/a", now); first {
-		t.Fatal("second sighting counted as first")
+	if first, _ := s.firstSeen(b, "x.com", "x.com/a", now); first {
+		t.Fatal("second sighting in the same batch counted as first")
 	}
-	if err := s.save("x.com", map[string]int{"polls": 3}); err != nil {
+	if err := s.commit(b, "x.com", map[string]int{"polls": 3}); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()
@@ -27,7 +28,7 @@ func TestStoreSurvivesRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if first, _ := s.firstSeen("x.com", "x.com/a", now); first {
+	if first, _ := s.firstSeen(s.batch(), "x.com", "x.com/a", now); first {
 		t.Fatal("a seen key was forgotten")
 	}
 	var st map[string]int
