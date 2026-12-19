@@ -58,6 +58,10 @@ go test ./...            # includes an offline end-to-end test (-short skips it)
 - **Roles split freely.** `-roles scheduler,fetcher,parser,sink` (default: all) and
   `-nats URL` (default: an embedded server in `data/nats`). Fetchers and parsers are
   stateless and scale out on any number of machines.
+- **Messages.** JSON with the trace context in headers. A result's body is the raw
+  payload (its fields are JSON in a header), and RESULTS is S2-compressed. A fetcher
+  needs a NATS `max_payload` of at least 9 MB (the embedded server allows 16 MB;
+  set `max_payload: 16MB` on an external one) and refuses to start below it.
 - **Schedulers shard.** `-shard i/n` (default `0/1`: every site) runs the sites whose
   domain hashes to i mod n, and reads only their PARSED messages. Each shard runs
   under a lease on the bus: a second scheduler of the same shard waits, and takes

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"sync/atomic"
@@ -170,5 +172,38 @@ func TestDropStale(t *testing.T) {
 	slices.Sort(left)
 	if !slices.Equal(left, []string{"fetch", "schedule-1-of-2"}) {
 		t.Errorf("consumers left %v", left)
+	}
+}
+
+// A result's body travels as the raw payload, not base64 in JSON: a 5 MB
+// body arrives whole with its fields, and the stream holds about 5 MB.
+func TestBusResultBody(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	b, err := openBus(ctx, "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	body := make([]byte, 5<<20)
+	rand.Read(body) // incompressible
+	if err := b.publish(ctx, "result", "x.com", Result{Task: Task{URL: "https://x.com/big"}, Status: 200, Body: body}); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan Result, 1)
+	cctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go consume(cctx, b, streamResults, "test", 1, func(_ context.Context, _ string, r Result) error { got <- r; return nil })
+	select {
+	case r := <-got:
+		if r.URL != "https://x.com/big" || r.Status != 200 || !bytes.Equal(r.Body, body) {
+			t.Fatalf("got %s %d, %d bytes", r.URL, r.Status, len(r.Body))
+		}
+	case <-ctx.Done():
+		t.Fatal("not delivered")
+	}
+	s, _ := b.js.Stream(ctx, streamResults)
+	if i, _ := s.Info(ctx); i.State.Bytes > 5<<20+5<<20/10 {
+		t.Errorf("stream holds %d bytes for a 5 MB body", i.State.Bytes)
 	}
 }

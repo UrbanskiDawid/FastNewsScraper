@@ -73,7 +73,8 @@ func openBus(ctx context.Context, url, dir string) (*bus, error) {
 	}
 	for _, c := range []jetstream.StreamConfig{
 		{Name: streamTasks, Subjects: []string{"task.>"}, Retention: jetstream.WorkQueuePolicy, Storage: jetstream.MemoryStorage},
-		{Name: streamResults, Subjects: []string{"result.>"}, Storage: jetstream.FileStorage, MaxAge: 24 * time.Hour, MaxBytes: resultsMaxBytes},
+		{Name: streamResults, Subjects: []string{"result.>"}, Storage: jetstream.FileStorage, MaxAge: 24 * time.Hour, MaxBytes: resultsMaxBytes,
+			Compression: jetstream.S2Compression}, // the bodies: HTML compresses several times over
 		{Name: streamParsed, Subjects: []string{"parsed.>"}, Retention: jetstream.WorkQueuePolicy, Storage: jetstream.FileStorage},
 		{Name: streamArticles, Subjects: []string{"article.>"}, Storage: jetstream.FileStorage, MaxAge: 7 * 24 * time.Hour},
 	} {
@@ -193,14 +194,31 @@ func (b *bus) dropStale(ctx context.Context, stream, prefix string, sh shard) er
 	return nil
 }
 
-const sentHeader = "Crawler-Sent"
+const (
+	sentHeader = "Crawler-Sent"
+	metaHeader = "Crawler-Meta"
+)
+
+// A message with raw bytes beside its fields (a Result's body) sends them
+// as the payload, and its fields as JSON in metaHeader: no base64, and the
+// payload limit holds the bytes themselves.
+type (
+	payloadOut interface{ payload() []byte }
+	payloadIn  interface{ setPayload([]byte) }
+)
 
 // publish sends v as JSON to subject prefix.site, with ctx's trace context.
 func (b *bus) publish(ctx context.Context, prefix, site string, v any) error {
 	m := nats.NewMsg(prefix + "." + site)
-	var err error
-	if m.Data, err = json.Marshal(v); err != nil {
+	j, err := json.Marshal(v)
+	if err != nil {
 		return err
+	}
+	if p, ok := v.(payloadOut); ok {
+		m.Header.Set(metaHeader, string(j))
+		m.Data = p.payload()
+	} else {
+		m.Data = j
 	}
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(m.Header))
 	m.Header.Set(sentHeader, time.Now().Format(time.RFC3339Nano))
@@ -255,7 +273,12 @@ func consumeOnly[T any](ctx context.Context, b *bus, stream, name string, subjec
 			sent, _ := time.Parse(time.RFC3339Nano, m.Headers().Get(sentHeader))
 			recordStage(mctx, queue, sent, time.Now(), okOutcome, attrSite(site))
 			var v T
-			if err := json.Unmarshal(m.Data(), &v); err != nil {
+			data, meta := m.Data(), m.Headers().Get(metaHeader)
+			if p, ok := any(&v).(payloadIn); ok && meta != "" {
+				p.setPayload(data)
+				data = []byte(meta)
+			}
+			if err := json.Unmarshal(data, &v); err != nil {
 				slog.ErrorContext(mctx, "bus: undecodable message, dropped", "stream", stream, "subject", m.Subject(), "err", err)
 				m.Term()
 				return

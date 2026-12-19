@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -50,7 +51,7 @@ type Result struct {
 	Task
 	Status    int         `json:"status,omitempty"`
 	Header    http.Header `json:"header,omitempty"`
-	Body      []byte      `json:"body,omitempty"`
+	Body      []byte      `json:"-"` // the message's payload
 	Truncated bool        `json:"truncated,omitempty"`
 	Error     string      `json:"error,omitempty"`
 	Sent      time.Time   `json:"sent,omitzero"`
@@ -70,6 +71,9 @@ const (
 
 // runFetchers fetches tasks, n at once at most, and publishes each result.
 func runFetchers(ctx context.Context, b *bus, n int, client *http.Client) error {
+	if max := b.nc.MaxPayload(); max < bodyLimit+1<<20 {
+		return fmt.Errorf("the NATS server takes messages up to %d bytes; a result needs %d: set max_payload: 16MB", max, bodyLimit+1<<20)
+	}
 	return consume(ctx, b, streamTasks, "fetch", n, func(ctx context.Context, site string, t Task) error {
 		err := b.publish(ctx, "result", site, fetch(ctx, client, t))
 		if err != nil { // the task comes again, by then expired: the scheduler puts it back
@@ -139,6 +143,9 @@ func fetch(ctx context.Context, c *http.Client, t Task) Result {
 		"ms", r.Fetched.Sub(r.Sent).Milliseconds(), "reused", tm.reused, "error", r.Error)
 	return r
 }
+
+func (r Result) payload() []byte      { return r.Body }
+func (r *Result) setPayload(b []byte) { r.Body = b }
 
 func statusClass(s int) string {
 	if s == 0 {
