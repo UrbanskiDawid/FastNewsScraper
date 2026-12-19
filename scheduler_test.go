@@ -155,6 +155,27 @@ func TestShards(t *testing.T) {
 	}
 }
 
+// A site stops taking grants with twice a timeout's worth of tasks out
+// (rpm 6: 6), takes them again as answers come back, and counts a task
+// unanswered for sentTTL as lost.
+func TestBusy(t *testing.T) {
+	s, now := testSite(t), t0.Add(time.Hour)
+	for range 6 {
+		s.sent = append(s.sent, now)
+	}
+	if !s.busy(now) {
+		t.Fatal("6 out at rpm 6: not busy")
+	}
+	s.apply(context.Background(), Parsed{Task: Task{Kind: kindFeed, Of: "gone"}, Status: 200})
+	if s.busy(now) {
+		t.Fatal("still busy after an answer")
+	}
+	s.sent = append(s.sent, now)
+	if !s.busy(now) || s.busy(now.Add(sentTTL+time.Second)) {
+		t.Error("lost tasks are never dropped")
+	}
+}
+
 // robots.txt goes first on every host, and what it disallows is dropped.
 func TestRobotsGate(t *testing.T) {
 	s, now := testSite(t), t0.Add(time.Hour)

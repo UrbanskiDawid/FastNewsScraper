@@ -61,10 +61,11 @@ const (
 	// maxGrantAge: a grant not on the wire this soon is void. Sends are
 	// then never more than this behind their grants, so the budget's
 	// spacing holds on the wire too (budgetGap adds this margin).
-	maxGrantAge = 250 * time.Millisecond
-	errExpired  = "grant expired"
-	bodyLimit   = 8 << 20
-	agent       = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0"
+	maxGrantAge  = 250 * time.Millisecond
+	errExpired   = "grant expired"
+	fetchTimeout = 30 * time.Second // a whole round trip at most
+	bodyLimit    = 8 << 20
+	agent        = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0"
 )
 
 // runFetchers fetches tasks, n at once at most, and publishes each result.
@@ -80,7 +81,7 @@ func runFetchers(ctx context.Context, b *bus, n int, client *http.Client) error 
 
 func newHTTPClient() *http.Client {
 	return &http.Client{
-		Timeout:       30 * time.Second,
+		Timeout:       fetchTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport: &http.Transport{
 			Proxy:                 http.ProxyFromEnvironment,

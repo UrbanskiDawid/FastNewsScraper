@@ -49,8 +49,10 @@ go test ./...            # includes an offline end-to-end test (-short skips it)
 
 - **Never blocked by HTTP.** A site's loop waits only on its budget. At a grant it
   picks an action, publishes it and waits for the next grant. A slow answer (or a
-  20 s timeout) never delays the site's next request, and fetches of one site run
-  concurrently.
+  30 s timeout) never delays the site's next request, and fetches of one site run
+  concurrently, up to twice what its budget grants in a timeout. Past that cap the
+  site takes no grants: a slow site or a full fetcher pool would only burn them,
+  and take fetch slots from the other sites.
 - **Every hop is budgeted.** A fetch is one round trip. A redirect comes back as a
   result, and its next hop is a new task granted from the budget.
 - **Roles split freely.** `-roles scheduler,fetcher,parser,sink` (default: all) and
@@ -180,7 +182,8 @@ from a fixed registry (`stages.go`). One primitive (`obs.go`: `startStage` / `en
 - `crawler.queue.depth {queue, state=pending|in_flight}` and
   `crawler.queue.oldest_age {queue}`: the bus streams, and each site's article queue.
 - `crawler.resource.used` / `crawler.resource.capacity {resource}`: fetch slots,
-  parse slots, each site's budget (grants in the last minute vs rpm).
+  parse slots, each site's budget (grants in the last minute vs rpm) and its tasks
+  out (`site.inflight`, vs its cap).
 - Go runtime metrics. `-debug 127.0.0.1:6060` serves `/debug/pprof`.
 
 **Outcome metrics:**

@@ -47,6 +47,7 @@ const (
 	queueTTL   = 2 * time.Hour // an article waiting this long to be fetched is dropped
 	queueCap   = 500
 	saveEvery  = 30 * time.Second
+	sentTTL    = 2 * time.Minute // a task not answered by then is taken as lost
 )
 
 // shard is a scheduler's share of the sites: those whose domain hashes to
@@ -177,7 +178,9 @@ type site struct {
 	mu sync.Mutex
 	siteState
 	budget
-	queued, oldest, recent atomic.Int64 // for the gauges: queue length, oldest discovery (unix ns), grants in the last minute
+	sent []time.Time // tasks out and not answered yet, oldest first
+
+	queued, oldest, recent, inFlight, inFlightCap atomic.Int64 // for the gauges
 }
 
 func newSite(d Site, runStart time.Time, st *store, send func(context.Context, Task) error) *site {
@@ -204,6 +207,7 @@ func newSite(d Site, runStart time.Time, st *store, send func(context.Context, T
 		}
 		return s.queued.Load(), 0, time.Time{}
 	})
+	trackResource("site.inflight", d.Domain, func() (int64, int64) { return s.inFlight.Load(), s.inFlightCap.Load() })
 	trackResource("budget", d.Domain, func() (int64, int64) {
 		if time.Now().Before(s.setupUntil) {
 			return s.recent.Load(), 60
@@ -245,6 +249,10 @@ func (s *site) run(ctx context.Context) {
 		if err := s.send(dctx, t); err != nil {
 			outcome = errOutcome
 			slog.ErrorContext(dctx, "publish task", "site", s.Domain, "url", t.URL, "err", err)
+		} else {
+			s.mu.Lock()
+			s.sent = append(s.sent, granted)
+			s.mu.Unlock()
 		}
 		st.end(outcome, attrKind(t.Kind))
 		root.End()
@@ -256,12 +264,16 @@ func (s *site) run(ctx context.Context) {
 	s.save()
 }
 
-// wait blocks until the budget allows a request, and grants it.
+// wait blocks until the budget allows a request and the site is not busy,
+// and grants it.
 func (s *site) wait(ctx context.Context) (time.Time, error) {
 	for {
 		s.mu.Lock()
 		now := time.Now()
 		at := s.earliest(now)
+		if s.busy(now) {
+			at = later(at, now.Add(maxGrantAge))
+		}
 		if !at.After(now) {
 			s.take(now)
 			s.mu.Unlock()
@@ -274,6 +286,24 @@ func (s *site) wait(ctx context.Context) (time.Time, error) {
 		case <-time.After(at.Sub(now)):
 		}
 	}
+}
+
+// busy reports whether the site has as many tasks out as it may: twice
+// what its budget grants in a fetch's timeout. Past that, a slow site or a
+// full fetcher pool would only burn grants, and take slots from the other
+// sites. Called with mu held.
+func (s *site) busy(now time.Time) bool {
+	for len(s.sent) > 0 && now.Sub(s.sent[0]) > sentTTL {
+		s.sent = s.sent[1:]
+	}
+	perS := float64(s.rpm) / 60
+	if now.Before(s.setupUntil) {
+		perS = 1
+	}
+	limit := max(4, int(2*perS*fetchTimeout.Seconds()))
+	s.inFlight.Store(int64(len(s.sent)))
+	s.inFlightCap.Store(int64(limit))
+	return len(s.sent) >= limit
 }
 
 // next decides what the granted request is for, first match wins:
@@ -368,6 +398,9 @@ func (s *site) apply(ctx context.Context, p Parsed) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
+	if len(s.sent) > 0 { // one task answered; which one doesn't matter for the count
+		s.sent = s.sent[1:]
+	}
 	switch p.Status {
 	case 429, 503:
 		d := s.pushBack(now, time.Duration(p.RetryAfterS*float64(time.Second)))
