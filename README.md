@@ -126,7 +126,10 @@ all count.
   is honoured). A restart pauses each site 60 s.
 - **On the wire:** a fetcher voids any grant older than 250 ms, and every limit adds
   that margin. So the limits hold on the wire too, not just at the grant. A test
-  checks this with random send delays.
+  checks this with random send delays. Across machines this compares the
+  scheduler's clock with the fetcher's: keep them in sync (NTP). A fetcher whose
+  clock runs ahead voids grants (`fetch` stage, outcome `skipped`); one running
+  behind narrows the margin.
 
 **robots.txt is obeyed on every host.** No request goes to a host before its
 robots.txt has answered. A 4xx allows everything; a 5xx or no answer disallows

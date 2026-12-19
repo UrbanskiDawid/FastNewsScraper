@@ -155,7 +155,7 @@ type siteState struct {
 	Queue    []Task                 `json:"queue"`   // new articles to fetch, newest last
 	Hops     []Task                 `json:"hops"`    // redirect hops and retries: they go first
 	Cands    []candidate            `json:"cands"`
-	Tried    map[string]bool        `json:"tried"` // candidate keys probed
+	Tried    map[string]time.Time   `json:"tried_at"` // candidate keys probed, forgotten after triedTTL
 	Indexes  []string               `json:"indexes"`
 	Robots   map[string]*robotsFile `json:"robots"` // by host
 	MinGapS  float64                `json:"min_gap_s"`
@@ -195,7 +195,7 @@ func newSite(d Site, runStart time.Time, st *store, send func(context.Context, T
 			FromHome: true, RoundAt: now}
 	}
 	if s.Tried == nil {
-		s.Tried = map[string]bool{}
+		s.Tried = map[string]time.Time{}
 	}
 	if s.Robots == nil {
 		s.Robots = map[string]*robotsFile{}
@@ -330,7 +330,7 @@ func (s *site) next(now time.Time) (Task, bool) {
 	}
 	if s.Turn%3 == 0 && !home.LastOK.IsZero() && s.discoveryDue(now) {
 		c := s.Cands[0]
-		s.Cands, s.Probes, s.Tried[key(c.URL)] = s.Cands[1:], s.Probes+1, true
+		s.Cands, s.Probes, s.Tried[key(c.URL)] = s.Cands[1:], s.Probes+1, now
 		if t, ok := s.gate(Task{Site: s.Domain, Kind: c.Kind, URL: c.URL, Of: c.URL, Reason: "probe:" + c.Origin}, now); ok {
 			return t, true
 		}
@@ -401,11 +401,11 @@ func (s *site) apply(ctx context.Context, p Parsed) {
 	if len(s.sent) > 0 { // one task answered; which one doesn't matter for the count
 		s.sent = s.sent[1:]
 	}
-	switch p.Status {
-	case 429, 503:
+	switch {
+	case p.Status == 429 || p.Status == 503:
 		d := s.pushBack(now, time.Duration(p.RetryAfterS*float64(time.Second)))
 		slog.WarnContext(ctx, "site pushed back, cooling off", "site", s.Domain, "status", p.Status, "url", p.URL, "for", d.String())
-	case 200:
+	case p.Status >= 200 && p.Status < 400: // the site answers normally again
 		s.strikes = 0
 	}
 	switch {

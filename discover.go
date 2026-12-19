@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"net/url"
 	"slices"
 	"sort"
@@ -24,6 +25,7 @@ const (
 	maxSources      = 8  // feeds and sitemaps kept, besides the homepage
 	evictAfter      = 6 * time.Hour
 	freshFor        = 48 * time.Hour
+	triedTTL        = 7 * 24 * time.Hour // a probed candidate may be tried again after this
 )
 
 var guessPaths = []string{"/rss", "/feed", "/sitemap.xml", "/news-sitemap.xml"}
@@ -44,6 +46,7 @@ func (s *site) discoveryDue(now time.Time) bool {
 		s.Round++
 		s.RoundAt, s.Probes, s.FromHome, s.Cands = now, 0, true, nil
 		delete(s.Robots, hostOf(s.Sources[0].URL))
+		maps.DeleteFunc(s.Tried, func(_ string, at time.Time) bool { return now.Sub(at) > triedTTL })
 		for _, u := range s.Indexes {
 			delete(s.Tried, key(u))
 			s.addCand(candidate{URL: u, Kind: kindProbe, Origin: "sitemap-index"})
@@ -60,7 +63,7 @@ func (s *site) discoveryDue(now time.Time) bool {
 // page declares go first.
 func (s *site) addCand(c candidate) {
 	k := key(c.URL)
-	if s.Tried[k] || slices.ContainsFunc(s.Cands, func(q candidate) bool { return key(q.URL) == k }) ||
+	if _, tried := s.Tried[k]; tried || slices.ContainsFunc(s.Cands, func(q candidate) bool { return key(q.URL) == k }) ||
 		slices.ContainsFunc(s.Sources, func(q *Source) bool { return key(q.URL) == k }) {
 		return
 	}

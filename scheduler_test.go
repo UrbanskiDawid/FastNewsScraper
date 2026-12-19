@@ -176,6 +176,27 @@ func TestBusy(t *testing.T) {
 	}
 }
 
+// A new discovery round forgets candidates probed over triedTTL ago, and
+// keeps the recent ones.
+func TestTriedExpires(t *testing.T) {
+	s, now := testSite(t), t0.Add(30*24*time.Hour)
+	s.Tried = map[string]time.Time{"old": now.Add(-triedTTL - time.Hour), "recent": now.Add(-time.Hour)}
+	s.discoveryDue(now)
+	if _, ok := s.Tried["old"]; ok || len(s.Tried) != 1 {
+		t.Errorf("tried %v, want only the recent one", s.Tried)
+	}
+}
+
+// Any normal answer, a redirect too, ends a 429 streak.
+func TestStrikesReset(t *testing.T) {
+	s := testSite(t)
+	s.strikes = 3
+	s.apply(context.Background(), Parsed{Task: Task{Kind: kindFeed, Of: "gone"}, Status: 301, Location: "https://x.com/b"})
+	if s.strikes != 0 {
+		t.Errorf("strikes %d after a 301", s.strikes)
+	}
+}
+
 // robots.txt goes first on every host, and what it disallows is dropped.
 func TestRobotsGate(t *testing.T) {
 	s, now := testSite(t), t0.Add(time.Hour)
