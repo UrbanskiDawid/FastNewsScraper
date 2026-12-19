@@ -81,6 +81,9 @@ func runScheduler(ctx context.Context, b *bus, st *store, sites []Site, runStart
 	}
 	return b.lease(ctx, "scheduler"+sh.String(), func(ctx context.Context, waited bool) error {
 		slog.Info("scheduling", "shard", sh.String(), "sites", mine)
+		if err := b.dropStale(ctx, streamParsed, "schedule", sh); err != nil {
+			return err
+		}
 		g, ctx := errgroup.WithContext(ctx)
 		bySite := map[string]*site{}
 		send := func(ctx context.Context, t Task) error { return b.publish(ctx, "task", t.Site, t) }

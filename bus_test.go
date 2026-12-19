@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go/jetstream"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -139,5 +141,34 @@ func TestLease(t *testing.T) {
 	}
 	if first || !second {
 		t.Errorf("waited: first %v, second %v; want false, true", first, second)
+	}
+}
+
+// Going from one scheduler to shards of 2 removes the unsharded consumer,
+// whose filter would overlap theirs, and keeps the other shard's.
+func TestDropStale(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	b, err := openBus(ctx, "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	for _, name := range []string{"schedule", "schedule-1-of-2", "schedule-0-of-3", "fetch"} {
+		if _, err := b.js.CreateOrUpdateConsumer(ctx, streamParsed, jetstream.ConsumerConfig{Durable: name, FilterSubject: "parsed." + name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := b.dropStale(ctx, streamParsed, "schedule", shard{0, 2}); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := b.js.Stream(ctx, streamParsed)
+	var left []string
+	for name := range s.ConsumerNames(ctx).Name() {
+		left = append(left, name)
+	}
+	slices.Sort(left)
+	if !slices.Equal(left, []string{"fetch", "schedule-1-of-2"}) {
+		t.Errorf("consumers left %v", left)
 	}
 }

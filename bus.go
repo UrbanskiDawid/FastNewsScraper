@@ -171,6 +171,28 @@ func (b *bus) lease(ctx context.Context, key string, run func(ctx context.Contex
 	return err
 }
 
+// dropStale removes stream's consumers named prefix… left by schedulers
+// with another shard count: on a work queue their filters would overlap
+// this one's.
+func (b *bus) dropStale(ctx context.Context, stream, prefix string, sh shard) error {
+	s, err := b.js.Stream(ctx, stream)
+	if err != nil {
+		return err
+	}
+	mine, sameN := prefix+sh.String(), fmt.Sprintf("-of-%d", sh.n)
+	for name := range s.ConsumerNames(ctx).Name() {
+		// the other shards of the same count stay; an unsharded run has no others
+		other := strings.HasPrefix(name, prefix) && name != mine
+		if other && (sh.n == 1 || !strings.HasSuffix(name, sameN)) {
+			slog.Warn("removing the consumer of another shard count", "stream", stream, "consumer", name)
+			if err := s.DeleteConsumer(ctx, name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 const sentHeader = "Crawler-Sent"
 
 // publish sends v as JSON to subject prefix.site, with ctx's trace context.

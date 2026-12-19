@@ -60,8 +60,9 @@ go test ./...            # includes an offline end-to-end test (-short skips it)
   domain hashes to i mod n, and reads only their PARSED messages. Each shard runs
   under a lease on the bus: a second scheduler of the same shard waits, and takes
   over (after a 60 s pause) when the first stops or loses the lease. A shard keeps
-  its state in its own Pebble, so move a shard with its `data/pebble`. To change
-  n, stop all schedulers first: the old shards' consumers must be removed.
+  its state in its own Pebble, so move a shard with its `data/pebble`. A scheduler
+  removes the PARSED consumers of another shard count; to change n, stop every
+  scheduler first.
 
 ### Is a goroutine per request enough? From 20 to 100,000 sites
 
