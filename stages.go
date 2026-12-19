@@ -8,7 +8,7 @@ package main
 // or kind. A new stage shows up in all of them by being listed here.
 //
 // Bump stageSchema when a stage is renamed or removed.
-const stageSchema = "1"
+const stageSchema = "2"
 
 // The request pipeline, in order: one budget grant becomes one round trip.
 const (
@@ -22,26 +22,22 @@ const (
 	stTTFB        = "fetch.ttfb" // request written → first response byte
 	stBody        = "fetch.body" // first byte → body read
 	stBusResults  = "bus.results"
-	stParse       = "parse" // kind: robots, home, feed, sitemap, probe or article
+	stParse       = "parse" // kind: robots, home, feed, sitemap or article
 	stBusParsed   = "bus.parsed"
-	stIngest      = "ingest" // dedupe, queue new articles, learn about the source
+	stIngest      = "ingest" // dedupe, queue new links, add sources
 	stBusArticles = "bus.articles"
 	stSink        = "sink.write"
 )
 
-// The article pipeline, in order: where a new article's time went, from its
-// publish time to our report. The parts add up to the total.
+// An article's time, from its publish time to stored.
 const (
-	stSiteLag = "article.site_lag" // published → the source's previous good read, which did not list it yet
-	stPollGap = "article.poll_gap" // → our poll that listed it
-	stQueue   = "article.queue"    // → its fetch was granted
-	stArtGet  = "article.fetch"    // → fetched
-	stProcess = "article.process"  // → reported
+	stDiscovery = "article.discovery" // published → our poll that listed it
+	stDelivery  = "article.delivery"  // that poll → stored
 )
 
 // Outcomes: a small fixed set, so they can label metrics.
 const (
 	okOutcome  = "ok"
 	errOutcome = "error"   // failed: network error, HTTP error, unparsable
-	skipped    = "skipped" // deliberately not done: expired grant, disallowed, duplicate
+	skipped    = "skipped" // deliberately not done: nothing to parse, nothing robots.txt allows
 )

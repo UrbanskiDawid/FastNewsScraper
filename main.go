@@ -29,13 +29,12 @@ import (
 func main() {
 	var c config
 	flag.StringVar(&c.sites, "sites", "sites.txt", "the site list: domain and requests/minute per line")
-	flag.StringVar(&c.data, "data", "data", "the run's directory: a restart continues the run kept there, an empty one starts a new run")
+	flag.StringVar(&c.data, "data", "data", "where the embedded NATS server keeps its streams")
 	flag.StringVar(&c.nats, "nats", "", "the NATS server's URL; empty: run one in this process, stored in <data>/nats")
 	flag.StringVar(&c.roles, "roles", "scheduler,fetcher,parser,sink", "the roles this process runs")
 	flag.IntVar(&c.fetchers, "fetchers", 512, "requests in flight at most")
 	flag.IntVar(&c.parsers, "parsers", runtime.NumCPU(), "responses parsed at once at most")
 	flag.StringVar(&c.clickhouse, "clickhouse", os.Getenv("CH_DSN"), "the article store, for the sink: clickhouse://user:password@host:9000/db")
-	flag.StringVar(&c.shard, "shard", "0/1", "the scheduler's share of the sites, i/n: those whose domain hashes to i mod n")
 	flag.StringVar(&c.debug, "debug", "", "address to serve /debug/pprof on, e.g. 127.0.0.1:6060; empty: none")
 	flag.Parse()
 	if err := run(c); err != nil {
@@ -45,8 +44,8 @@ func main() {
 }
 
 type config struct {
-	sites, data, nats, roles, debug, clickhouse, shard string
-	fetchers, parsers                                  int
+	sites, data, nats, roles, debug, clickhouse string
+	fetchers, parsers                           int
 }
 
 func run(c config) error {
@@ -76,25 +75,12 @@ func run(c config) error {
 		return err
 	}
 	defer b.Close()
-	start, resumed, err := b.runStart(ctx, time.Now())
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(os.Stderr, "%s run started %s (resumed %v), %d sites, roles %s\n", time.Now().Format(time.RFC3339), start.Format(time.RFC3339), resumed, len(sites), c.roles)
+	slog.Warn("crawler started", "sites", len(sites), "roles", c.roles)
 
 	g, ctx := errgroup.WithContext(ctx)
 	has := func(r string) bool { return slices.Contains(strings.Split(c.roles, ","), r) }
 	if has("scheduler") {
-		st, err := openStore(filepath.Join(c.data, "pebble"))
-		if err != nil {
-			return err
-		}
-		defer st.Close()
-		var sh shard
-		if _, err := fmt.Sscanf(c.shard, "%d/%d", &sh.i, &sh.n); err != nil || sh.n < 1 || sh.i < 0 || sh.i >= sh.n {
-			return fmt.Errorf("-shard %q: want i/n with 0 <= i < n", c.shard)
-		}
-		g.Go(func() error { return runScheduler(ctx, b, st, sites, start, resumed, sh) })
+		g.Go(func() error { return runScheduler(ctx, b, sites) })
 	}
 	if has("fetcher") {
 		g.Go(func() error { return runFetchers(ctx, b, c.fetchers, newHTTPClient()) })
@@ -106,12 +92,11 @@ func run(c config) error {
 		if c.clickhouse == "" {
 			return errors.New("the sink role needs -clickhouse or CH_DSN")
 		}
-		a, err := openArticles(c.clickhouse)
+		write, err := openArticles(c.clickhouse)
 		if err != nil {
 			return err
 		}
-		g.Go(func() error { a.run(ctx); return nil })
-		g.Go(func() error { return runSink(ctx, b, a.write) })
+		g.Go(func() error { return runSink(ctx, b, write) })
 	}
 	return g.Wait()
 }

@@ -16,20 +16,20 @@ import (
 
 // The whole pipeline, offline: a fake site behind every host name, and the
 // scheduler, fetchers, parsers and sink on the embedded bus. The crawler
-// must read robots.txt, find the news sitemap it names, and report the
-// article published during the run, parsed — and never touch what
-// robots.txt disallows.
+// must read robots.txt before anything else, find the news sitemap it
+// names, and store the article the sitemap lists after its first read,
+// parsed — and never touch what robots.txt disallows.
 func TestEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end to end")
 	}
-	start := time.Now().Add(-setupFor - time.Minute) // steady state from the first request
-	pub := start.Add(time.Minute).UTC().Format(time.RFC3339)
+	pub := time.Now().UTC().Format(time.RFC3339)
 	var mu sync.Mutex
 	asked, robotsDone, early := map[string]int{}, false, ""
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		asked[r.URL.Path]++
+		n := asked[r.URL.Path]
 		if r.URL.Path != "/robots.txt" && !robotsDone && early == "" {
 			early = r.URL.Path
 		}
@@ -44,6 +44,10 @@ func TestEndToEnd(t *testing.T) {
 		case "/":
 			fmt.Fprint(w, `<html><body><a href="/private/2026/a-secret-story-here">x</a></body></html>`)
 		case "/news.xml":
+			if n == 1 { // the first read is the baseline
+				fmt.Fprint(w, `<urlset></urlset>`)
+				return
+			}
 			fmt.Fprintf(w, `<urlset xmlns:news="http://www.google.com/schemas/sitemap-news/0.9">
 				<url><loc>https://x.test/news/2026/flood-closes-the-schools</loc><news:news><news:publication_date>%s</news:publication_date>
 				<news:title>Flood closes the schools</news:title></news:news></url>
@@ -73,14 +77,9 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	st, err := openStore(filepath.Join(dir, "pebble"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
 	sites := []Site{{Domain: "x.test", RPM: 600}}
 	var roles sync.WaitGroup
-	roles.Go(func() { runScheduler(ctx, b, st, sites, start, false, shard{0, 1}) })
+	roles.Go(func() { runScheduler(ctx, b, sites) })
 	roles.Go(func() { runFetchers(ctx, b, 8, client) })
 	roles.Go(func() { runParsers(ctx, b, 2) })
 	stored := make(chan Record, 8)
@@ -93,7 +92,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 	cancel()
 	roles.Wait()
-	if rec.Class != "new" || rec.Title != "Flood closes the schools" || rec.SourceKind != kindSitemap || !strings.Contains(rec.Text, "Heavy rain") {
+	if rec.Title != "Flood closes the schools" || rec.SourceKind != kindSitemap || !strings.Contains(rec.Text, "Heavy rain") {
 		t.Fatalf("record %+v", rec)
 	}
 	mu.Lock()
