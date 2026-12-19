@@ -188,9 +188,14 @@ func (s *site) run(ctx context.Context) {
 		recordStage(tctx, stBudgetWait, from, granted, okOutcome, attrSite(s.Domain))
 		dctx, st := startStage(tctx, stDecide, attrSite(s.Domain))
 		s.mu.Lock()
-		t := s.next(granted)
+		t, ok := s.next(granted)
 		s.publishStats(granted)
 		s.mu.Unlock()
+		if !ok { // nothing robots.txt allows yet: the grant goes unused
+			st.end(skipped)
+			root.End()
+			continue
+		}
 		t.Granted = granted
 		root.SetAttributes(attrKind(t.Kind), attribute.String("url.full", t.URL), attribute.String("reason", t.Reason))
 		if t.Article != nil && t.Article.Poll != "" { // the article's trace links to the poll that found it
@@ -238,40 +243,41 @@ func (s *site) wait(ctx context.Context) (time.Time, error) {
 //  4. one request in two, while articles wait: the newest article;
 //  5. a poll of the source with the most first finds probably waiting.
 //
-// Every choice passes its host's robots.txt first (gate).
-func (s *site) next(now time.Time) Task {
+// Every choice passes its host's robots.txt first (gate); false: none did,
+// and the grant goes unused.
+func (s *site) next(now time.Time) (Task, bool) {
 	s.Turn++
 	home := s.Sources[0]
 	if t, ok := s.robotsDue(home.URL, now); ok {
-		return t
+		return t, true
 	}
 	if len(s.Hops) > 0 {
 		t := s.Hops[0]
 		s.Hops = s.Hops[1:]
 		if t, ok := s.gate(t, now); ok {
-			return t
+			return t, true
 		}
 	}
 	if s.Turn%3 == 0 && !home.LastOK.IsZero() && s.discoveryDue(now) {
 		c := s.Cands[0]
 		s.Cands, s.Probes, s.Tried[key(c.URL)] = s.Cands[1:], s.Probes+1, true
 		if t, ok := s.gate(Task{Site: s.Domain, Kind: c.Kind, URL: c.URL, Of: c.URL, Reason: "probe:" + c.Origin}, now); ok {
-			return t
+			return t, true
 		}
 	}
 	if s.Turn%2 == 0 {
 		if t, ok := s.popArticle(now); ok {
 			if t, ok := s.gate(t, now); ok {
-				return t
+				return t, true
 			}
 		}
 	}
 	src := s.pick(now)
-	src.begin(now)
-	if t, ok := s.gate(Task{Site: s.Domain, Kind: src.Kind, URL: src.URL, Of: src.URL, Reason: "poll"}, now); ok {
-		return t
+	t, ok := s.gate(Task{Site: s.Domain, Kind: src.Kind, URL: src.URL, Of: src.URL, Reason: "poll"}, now)
+	if ok && t.URL == src.URL { // not its host's robots.txt instead
+		src.begin(now)
 	}
-	return Task{Site: s.Domain, Kind: home.Kind, URL: home.URL, Of: home.URL, Reason: "poll:fallback"}
+	return t, ok
 }
 
 // putBack keeps a task that has to wait: an article or hop goes first next

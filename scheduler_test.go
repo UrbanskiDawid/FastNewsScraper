@@ -119,8 +119,11 @@ func TestIngest(t *testing.T) {
 // robots.txt goes first on every host, and what it disallows is dropped.
 func TestRobotsGate(t *testing.T) {
 	s, now := testSite(t), t0.Add(time.Hour)
-	if task := s.next(now); task.Kind != kindRobots || task.URL != "https://x.com/robots.txt" {
+	if task, _ := s.next(now); task.Kind != kindRobots || task.URL != "https://x.com/robots.txt" {
 		t.Fatalf("first request %+v, want robots.txt", task)
+	}
+	if task, ok := s.next(now.Add(time.Second)); ok {
+		t.Fatalf("robots.txt not answered yet, but sent %+v", task)
 	}
 	s.apply(context.Background(), Parsed{Task: Task{Kind: kindRobots, URL: "https://x.com/robots.txt", Of: "https://x.com/robots.txt"},
 		Status: 200, Robots: []byte("User-agent: *\nDisallow: /private\nCrawl-delay: 5\nSitemap: https://x.com/news.xml\n")})
@@ -132,7 +135,7 @@ func TestRobotsGate(t *testing.T) {
 	}
 	var got []string
 	for range 6 {
-		if task := s.next(now); task.Kind == kindArticle {
+		if task, _ := s.next(now); task.Kind == kindArticle {
 			got = append(got, task.URL)
 		}
 	}
@@ -140,7 +143,7 @@ func TestRobotsGate(t *testing.T) {
 		t.Errorf("articles sent %v, want only the allowed one", got)
 	}
 	s.Queue = append(s.Queue, Task{Site: "x.com", Kind: kindArticle, URL: "https://news.x.com/c", Article: &Found{Discovered: now}})
-	for task := s.next(now); task.Kind != kindRobots; task = s.next(now) {
+	for task, _ := s.next(now); task.Kind != kindRobots; task, _ = s.next(now) {
 		if task.Kind == kindArticle {
 			t.Fatal("an article went to a host whose robots.txt was not read")
 		}

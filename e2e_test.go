@@ -27,13 +27,20 @@ func TestEndToEnd(t *testing.T) {
 	start := time.Now().Add(-setupFor - time.Minute) // steady state from the first request
 	pub := start.Add(time.Minute).UTC().Format(time.RFC3339)
 	var mu sync.Mutex
-	asked := map[string]int{}
+	asked, robotsDone, early := map[string]int{}, false, ""
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		asked[r.URL.Path]++
+		if r.URL.Path != "/robots.txt" && !robotsDone && early == "" {
+			early = r.URL.Path
+		}
 		mu.Unlock()
 		switch r.URL.Path {
 		case "/robots.txt":
+			time.Sleep(2 * time.Second) // slower than the next grants
+			mu.Lock()
+			robotsDone = true
+			mu.Unlock()
 			fmt.Fprint(w, "User-agent: *\nDisallow: /private\nSitemap: https://x.test/news.xml\n")
 		case "/":
 			fmt.Fprint(w, `<html><body><a href="/private/2026/a-secret-story-here">x</a></body></html>`)
@@ -92,6 +99,9 @@ func TestEndToEnd(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	if early != "" {
+		t.Errorf("asked %s before robots.txt answered", early)
+	}
 	if asked["/private/2026/a-secret-story-here"] > 0 {
 		t.Error("fetched a page robots.txt disallows")
 	}
