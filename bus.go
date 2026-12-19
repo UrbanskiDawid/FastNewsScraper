@@ -35,6 +35,10 @@ const (
 	streamArticles = "ARTICLES"
 )
 
+// resultsMaxBytes caps the RESULTS recording; JetStream reserves it on disk
+// up front, so tests lower it.
+var resultsMaxBytes int64 = 20 << 30
+
 type bus struct {
 	nc  *nats.Conn
 	js  jetstream.JetStream
@@ -68,7 +72,7 @@ func openBus(ctx context.Context, url, dir string) (*bus, error) {
 	}
 	for _, c := range []jetstream.StreamConfig{
 		{Name: streamTasks, Subjects: []string{"task.>"}, Retention: jetstream.WorkQueuePolicy, Storage: jetstream.MemoryStorage},
-		{Name: streamResults, Subjects: []string{"result.>"}, Storage: jetstream.FileStorage, MaxAge: 24 * time.Hour, MaxBytes: 20 << 30},
+		{Name: streamResults, Subjects: []string{"result.>"}, Storage: jetstream.FileStorage, MaxAge: 24 * time.Hour, MaxBytes: resultsMaxBytes},
 		{Name: streamParsed, Subjects: []string{"parsed.>"}, Retention: jetstream.WorkQueuePolicy, Storage: jetstream.FileStorage},
 		{Name: streamArticles, Subjects: []string{"article.>"}, Storage: jetstream.FileStorage, MaxAge: 7 * 24 * time.Hour},
 	} {

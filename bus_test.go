@@ -6,6 +6,8 @@ import (
 	"time"
 )
 
+func init() { resultsMaxBytes = 64 << 20 } // tests: don't reserve 20 GB of disk
+
 // A message published on the embedded bus reaches its consumer, and stays
 // in RESULTS after it is handled (the recording).
 func TestBusRoundTrip(t *testing.T) {
