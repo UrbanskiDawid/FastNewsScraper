@@ -39,7 +39,7 @@ import (
 //
 // Drops and export errors are counted (OTEL_GO_X_OBSERVABILITY and
 // crawler.telemetry.errors), never waited on.
-func setupTelemetry(ctx context.Context, role string) (shutdown func(context.Context) error, err error) {
+func setupTelemetry(ctx context.Context, roles string) (shutdown func(context.Context) error, err error) {
 	stderr := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})
 	slog.SetDefault(slog.New(stderr))
 	openObserveDefaults()
@@ -53,8 +53,8 @@ func setupTelemetry(ctx context.Context, role string) (shutdown func(context.Con
 	host, _ := os.Hostname()
 	res, err := resource.Merge(resource.Default(), resource.NewSchemaless(
 		attribute.String("service.name", "newscrawler"),
-		attribute.String("service.instance.id", fmt.Sprintf("%s-%d", host, os.Getpid())),
-		attribute.String("crawler.role", role),
+		attribute.String("service.instance.id", host), // stable across restarts: compose sets it
+		attribute.String("crawler.roles", roles),
 		attribute.String("crawler.stage_schema", stageSchema)))
 	if err != nil {
 		return nil, err

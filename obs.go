@@ -15,11 +15,11 @@ import (
 // One instrumentation primitive for the whole crawler: a stage (stages.go)
 // is a span plus three metrics, recorded together so none can be missed:
 //
-//	crawler.stage.duration  histogram, s  {stage, outcome, kind, site}  exemplars link to traces
-//	crawler.stage.count     counter       {stage, outcome, kind, site}  throughput and errors
-//	crawler.stage.inflight  up/down       {stage, kind, site}           concurrency, saturation
+//	crawler.stage.duration  histogram, s  {stage, role, outcome, kind, site}  exemplars link to traces
+//	crawler.stage.count     counter       {stage, role, outcome, kind, site}  throughput and errors
+//	crawler.stage.inflight  up/down       {stage, role, kind, site}           concurrency, saturation
 //
-// Metric attributes stay low-cardinality (stage, outcome, kind, site);
+// Metric attributes stay low-cardinality (stage, role, outcome, kind, site);
 // URLs and other details go on the span and in log events only.
 
 var (
@@ -38,6 +38,11 @@ func metricDesc(s string) metric.InstrumentOption { return metric.WithDescriptio
 // Metric attribute keys.
 func attrSite(s string) attribute.KeyValue { return attribute.String("site", s) }
 func attrKind(k string) attribute.KeyValue { return attribute.String("kind", k) }
+
+// stageLabels are a stage's name and role (stages.go).
+func stageLabels(name string, attrs ...attribute.KeyValue) []attribute.KeyValue {
+	return append([]attribute.KeyValue{attribute.String("stage", name), attribute.String("role", stageRole[name])}, attrs...)
+}
 
 // stage is one stage in progress.
 type stage struct {
@@ -82,14 +87,13 @@ func measure(ctx context.Context, span trace.Span, name string, d time.Duration,
 	if outcome == errOutcome {
 		span.SetStatus(codes.Error, outcome)
 	}
-	kv := append([]attribute.KeyValue{attribute.String("stage", name), attribute.String("outcome", outcome)}, attrs...)
-	o := metric.WithAttributes(kv...)
+	o := metric.WithAttributes(append(stageLabels(name, attrs...), attribute.String("outcome", outcome))...)
 	stageDuration.Record(ctx, d.Seconds(), o) // ctx carries the span: the exemplar's trace
 	stageCount.Add(ctx, 1, o)
 }
 
 func (st *stage) labels() []attribute.KeyValue {
-	return append([]attribute.KeyValue{attribute.String("stage", st.name)}, st.attrs...)
+	return stageLabels(st.name, st.attrs...)
 }
 
 // Queues and resources: what the stages wait on. Each is a gauge read by

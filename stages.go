@@ -35,6 +35,15 @@ const (
 	stDelivery  = "article.delivery"  // that poll → stored
 )
 
+// The role that does each stage, its metrics' label role: a view of one
+// kind of worker. A bus stage belongs to the role that takes from it.
+var stageRole = map[string]string{
+	stBudgetWait: "scheduler", stDecide: "scheduler", stBusParsed: "scheduler", stIngest: "scheduler",
+	stBusTasks: "fetcher", stFetch: "fetcher", stDNS: "fetcher", stConnect: "fetcher", stTLS: "fetcher", stTTFB: "fetcher", stBody: "fetcher",
+	stBusResults: "parser", stParse: "parser",
+	stBusArticles: "sink", stSink: "sink", stDiscovery: "sink", stDelivery: "sink",
+}
+
 // Outcomes: a small fixed set, so they can label metrics.
 const (
 	okOutcome  = "ok"

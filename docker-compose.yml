@@ -54,6 +54,7 @@ services:
   crawler:
     build: .
     image: newscrawler:latest
+    hostname: crawler # the instance name in telemetry (service.instance.id)
     restart: unless-stopped
     stop_grace_period: 30s # handlers in flight finish on the way out
     # No depends_on: the crawler starts and crawls whether OpenObserve or
