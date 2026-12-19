@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"hash/fnv"
 	"log/slog"
 	"math"
 	"strings"
@@ -47,28 +49,62 @@ const (
 	saveEvery  = 30 * time.Second
 )
 
-// runScheduler runs every site's loop and applies what parsers found.
-func runScheduler(ctx context.Context, b *bus, st *store, sites []Site, runStart time.Time, resumed bool) error {
-	g, ctx := errgroup.WithContext(ctx)
-	bySite := map[string]*site{}
-	send := func(ctx context.Context, t Task) error { return b.publish(ctx, "task", t.Site, t) }
-	for _, d := range sites {
-		s := newSite(d, runStart, st, send)
-		if resumed {
-			s.notBefore = time.Now().Add(time.Minute) // the previous process may have spent the last minute's budget
-		}
-		bySite[d.Domain] = s
-		g.Go(func() error { s.run(ctx); return nil })
+// shard is a scheduler's share of the sites: those whose domain hashes to
+// i mod n. A site's budget must live in exactly one place, so each shard
+// runs under a lease on the bus: a second scheduler of the same shard waits.
+type shard struct{ i, n int }
+
+func (h shard) has(domain string) bool {
+	f := fnv.New32a()
+	f.Write([]byte(domain))
+	return int(f.Sum32()%uint32(h.n)) == h.i
+}
+
+func (h shard) String() string {
+	if h.n == 1 {
+		return ""
 	}
-	g.Go(func() error {
-		return consume(ctx, b, streamParsed, "schedule", 64, func(ctx context.Context, domain string, p Parsed) error {
-			if s := bySite[domain]; s != nil {
-				s.apply(ctx, p)
+	return fmt.Sprintf("-%d-of-%d", h.i, h.n)
+}
+
+// runScheduler runs the loop of every site of its shard and applies what
+// parsers found for them, while it holds the shard's lease.
+func runScheduler(ctx context.Context, b *bus, st *store, sites []Site, runStart time.Time, resumed bool, sh shard) error {
+	var mine, subjects []string
+	for _, d := range sites {
+		if sh.has(d.Domain) {
+			mine, subjects = append(mine, d.Domain), append(subjects, "parsed."+d.Domain)
+		}
+	}
+	if sh.n == 1 {
+		subjects = nil // every site: no filter, the consumer of an unsharded run
+	}
+	return b.lease(ctx, "scheduler"+sh.String(), func(ctx context.Context, waited bool) error {
+		slog.Info("scheduling", "shard", sh.String(), "sites", mine)
+		g, ctx := errgroup.WithContext(ctx)
+		bySite := map[string]*site{}
+		send := func(ctx context.Context, t Task) error { return b.publish(ctx, "task", t.Site, t) }
+		for _, d := range sites {
+			if !sh.has(d.Domain) {
+				continue
 			}
-			return nil
+			s := newSite(d, runStart, st, send)
+			if resumed || waited { // the last holder may have spent the last minute's budget
+				s.notBefore = time.Now().Add(time.Minute)
+			}
+			bySite[d.Domain] = s
+			g.Go(func() error { s.run(ctx); return nil })
+		}
+		g.Go(func() error {
+			return consumeOnly(ctx, b, streamParsed, "schedule"+sh.String(), subjects, 64, func(ctx context.Context, domain string, p Parsed) error {
+				if s := bySite[domain]; s != nil {
+					s.apply(ctx, p)
+				}
+				return nil
+			})
 		})
+		return g.Wait()
 	})
-	return g.Wait()
 }
 
 // Source is a page polled for new article links (the homepage, a feed or a

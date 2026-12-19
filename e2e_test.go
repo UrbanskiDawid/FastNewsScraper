@@ -80,7 +80,7 @@ func TestEndToEnd(t *testing.T) {
 	defer st.Close()
 	sites := []Site{{Domain: "x.test", RPM: 600}}
 	var roles sync.WaitGroup
-	roles.Go(func() { runScheduler(ctx, b, st, sites, start, false) })
+	roles.Go(func() { runScheduler(ctx, b, st, sites, start, false, shard{0, 1}) })
 	roles.Go(func() { runFetchers(ctx, b, 8, client) })
 	roles.Go(func() { runParsers(ctx, b, 2) })
 	stored := make(chan Record, 8)

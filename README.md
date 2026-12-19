@@ -56,6 +56,12 @@ go test ./...            # includes an offline end-to-end test (-short skips it)
 - **Roles split freely.** `-roles scheduler,fetcher,parser,sink` (default: all) and
   `-nats URL` (default: an embedded server in `data/nats`). Fetchers and parsers are
   stateless and scale out on any number of machines.
+- **Schedulers shard.** `-shard i/n` (default `0/1`: every site) runs the sites whose
+  domain hashes to i mod n, and reads only their PARSED messages. Each shard runs
+  under a lease on the bus: a second scheduler of the same shard waits, and takes
+  over (after a 60 s pause) when the first stops or loses the lease. A shard keeps
+  its state in its own Pebble, so move a shard with its `data/pebble`. To change
+  n, stop all schedulers first: the old shards' consumers must be removed.
 
 ### Is a goroutine per request enough? From 20 to 100,000 sites
 
@@ -71,7 +77,8 @@ At 100k sites (Σ rpm ≈ 500k/min ≈ 8k req/s) the limits are elsewhere:
 
 The answer is processes:
 - fetchers and parsers scale horizontally on the shared streams;
-- schedulers shard by `hash(domain)`, since a site's budget must live in exactly one place;
+- schedulers shard by `hash(domain)` (`-shard i/n`), since a site's budget must live in
+  exactly one place; a lease per shard keeps it there;
 - each shard has its own Pebble.
 
 Nothing in the code changes for that, only flags.

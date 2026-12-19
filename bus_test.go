@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 )
 
 func init() { resultsMaxBytes = 64 << 20 } // tests: don't reserve 20 GB of disk
@@ -98,5 +101,43 @@ func TestBusRedeliversOnFailure(t *testing.T) {
 	case <-tries:
 		t.Fatal("handled, yet delivered again")
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// One holder at a time: a second waits, and gets in, knowing it took over,
+// once the first lets go.
+func TestLease(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	leaseTTL = 600 * time.Millisecond
+	b, err := openBus(ctx, "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	var holders atomic.Int32
+	hold := func(d time.Duration, waited *bool) func() error {
+		return func() error {
+			return b.lease(ctx, "x", func(_ context.Context, w bool) error {
+				if holders.Add(1) > 1 {
+					t.Error("two holders at once")
+				}
+				*waited = w
+				time.Sleep(d) // through several renewals
+				holders.Add(-1)
+				return nil
+			})
+		}
+	}
+	var first, second bool
+	var g errgroup.Group
+	g.Go(hold(time.Second, &first))
+	time.Sleep(100 * time.Millisecond)
+	g.Go(hold(10*time.Millisecond, &second))
+	if err := g.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if first || !second {
+		t.Errorf("waited: first %v, second %v; want false, true", first, second)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -112,6 +113,64 @@ func (b *bus) runStart(ctx context.Context, now time.Time) (start time.Time, res
 	return start, true, err
 }
 
+var leaseTTL = 30 * time.Second
+
+// lease runs run while this process holds key in the bus's "lease" bucket.
+// While another process holds it, lease waits; run then learns it took the
+// lease over (waited). The lease is renewed every
+// leaseTTL/3; when a renewal fails another process may take it over, so
+// run's context ends and lease returns the cause.
+func (b *bus) lease(ctx context.Context, key string, run func(ctx context.Context, waited bool) error) error {
+	kv, err := b.js.CreateOrUpdateKeyValue(ctx, jetstream.KeyValueConfig{Bucket: "lease", TTL: leaseTTL, Storage: jetstream.FileStorage})
+	if err != nil {
+		return err
+	}
+	host, _ := os.Hostname()
+	id := []byte(fmt.Sprintf("%s/%d/%d", host, os.Getpid(), time.Now().UnixNano()))
+	rev, err := kv.Create(ctx, key, id)
+	waited := err != nil
+	for errors.Is(err, jetstream.ErrKeyExists) {
+		slog.Warn("lease held by another process, waiting", "lease", key)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(leaseTTL / 3):
+		}
+		rev, err = kv.Create(ctx, key, id)
+	}
+	if err != nil {
+		return err
+	}
+	lctx, lost := context.WithCancelCause(ctx)
+	held := make(chan uint64) // the last revision we hold; 0: lost
+	go func() {
+		for {
+			select {
+			case <-lctx.Done():
+				held <- rev
+				return
+			case <-time.After(leaseTTL / 3):
+			}
+			r, err := kv.Update(lctx, key, id, rev)
+			if err == nil {
+				rev = r
+			} else if lctx.Err() == nil {
+				rev = 0
+				lost(fmt.Errorf("lease %s lost: %w", key, err))
+			}
+		}
+	}()
+	err = run(lctx, waited)
+	lost(nil)
+	if r := <-held; r != 0 {
+		kv.Delete(context.WithoutCancel(ctx), key, jetstream.LastRevision(r)) // let the next holder in now
+	}
+	if cause := context.Cause(lctx); err == nil && ctx.Err() == nil && cause != context.Canceled {
+		err = cause
+	}
+	return err
+}
+
 const sentHeader = "Crawler-Sent"
 
 // publish sends v as JSON to subject prefix.site, with ctx's trace context.
@@ -137,8 +196,13 @@ var nakDelay = 5 * time.Second
 // time each message waited is reported as stage bus.<queue>, its depth and
 // the n slots as a queue and a resource.
 func consume[T any](ctx context.Context, b *bus, stream, name string, n int, handle func(context.Context, string, T) error) error {
+	return consumeOnly(ctx, b, stream, name, nil, n, handle)
+}
+
+// consumeOnly is consume for the subjects given (none: all of them).
+func consumeOnly[T any](ctx context.Context, b *bus, stream, name string, subjects []string, n int, handle func(context.Context, string, T) error) error {
 	c, err := b.js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
-		Durable: name, AckPolicy: jetstream.AckExplicitPolicy, MaxAckPending: n, AckWait: 2 * time.Minute})
+		Durable: name, FilterSubjects: subjects, AckPolicy: jetstream.AckExplicitPolicy, MaxAckPending: n, AckWait: 2 * time.Minute})
 	if err != nil {
 		return fmt.Errorf("consumer %s: %w", name, err)
 	}

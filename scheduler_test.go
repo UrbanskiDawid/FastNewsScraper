@@ -130,6 +130,31 @@ func TestIngestSurvivesCrash(t *testing.T) {
 	}
 }
 
+// Every site belongs to exactly one shard, and an unsharded scheduler has
+// them all.
+func TestShards(t *testing.T) {
+	sites, err := readSites("sites.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	per := make([]int, 3)
+	for _, d := range sites {
+		n := 0
+		for i := range per {
+			if (shard{i, 3}).has(d.Domain) {
+				n++
+				per[i]++
+			}
+		}
+		if n != 1 || !(shard{0, 1}).has(d.Domain) {
+			t.Errorf("%s is in %d of 3 shards", d.Domain, n)
+		}
+	}
+	if slices.Contains(per, 0) {
+		t.Errorf("sites per shard %v: one is empty", per)
+	}
+}
+
 // robots.txt goes first on every host, and what it disallows is dropped.
 func TestRobotsGate(t *testing.T) {
 	s, now := testSite(t), t0.Add(time.Hour)
