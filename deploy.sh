@@ -2,8 +2,8 @@
 # Start the stack here (./deploy.sh) or copy it to a server and start it there
 # (./deploy.sh user@host, into ~/newscrawler).
 #
-# A restart continues the run kept in data/: same start time, and each site's
-# sources, seen links and queue. To start over, stop and empty data/.
+# A restart rediscovers each site: sources and seen links live in memory.
+# Articles stay in ClickHouse; data/ holds only the bus.
 #
 # Do not run it next to a FastNewsScraper crawler on the same sites: each
 # site's budget is per crawler, so two would together spend it twice.

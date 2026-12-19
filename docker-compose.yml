@@ -3,7 +3,7 @@
 #   ./deploy.sh                      start here (creates .env once)
 #   ./deploy.sh user@host            copy to a server and start there
 #   docker compose logs -f crawler   follow the crawler (warnings and errors)
-#   docker compose down              stop; a restart continues the run in ./data
+#   docker compose down              stop; a restart rediscovers each site (articles stay in ClickHouse)
 #
 # OpenObserve UI: http://127.0.0.1:5081. Login: OO_USER and OO_PASSWORD from
 # .env. The crawler sends it traces, metrics and logs (stream "crawler") over
@@ -55,7 +55,7 @@ services:
     build: .
     image: newscrawler:latest
     restart: unless-stopped
-    stop_grace_period: 30s # sites save their state on the way out
+    stop_grace_period: 30s # handlers in flight finish on the way out
     # No depends_on: the crawler starts and crawls whether OpenObserve or
     # ClickHouse is up or not. Telemetry sent while OpenObserve is down is
     # dropped; articles wait in the bus until ClickHouse takes them.
