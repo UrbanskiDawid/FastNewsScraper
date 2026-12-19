@@ -167,7 +167,7 @@ func (s *site) allowed(t Task) (Task, bool) {
 		s.robots[host] = nil
 		return Task{Site: s.Domain, Kind: kindRobots, URL: u.Scheme + "://" + host + "/robots.txt"}, true
 	}
-	if !r.TestAgent(u.RequestURI(), "*") {
+	if !r.TestAgent(u.RequestURI(), agentName) {
 		slog.Warn("disallowed by robots.txt", "site", s.Domain, "kind", t.Kind, "url", t.URL)
 		return Task{}, false
 	}

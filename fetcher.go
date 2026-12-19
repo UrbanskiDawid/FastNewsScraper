@@ -50,7 +50,8 @@ type Result struct {
 const (
 	bodyLimit    = 8 << 20
 	fetchTimeout = 30 * time.Second
-	agent        = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:161.0) Gecko/20100101 Firefox/161.0"
+	agentName    = "newscrawler" // who we are, to sites and in their robots.txt
+	agent        = agentName + "/1.0"
 )
 
 // runFetchers fetches tasks, n at once at most, and publishes each result.
