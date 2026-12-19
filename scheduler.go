@@ -61,10 +61,11 @@ func runScheduler(ctx context.Context, b *bus, st *store, sites []Site, runStart
 		g.Go(func() error { s.run(ctx); return nil })
 	}
 	g.Go(func() error {
-		return consume(ctx, b, streamParsed, "schedule", 64, func(ctx context.Context, domain string, p Parsed) {
+		return consume(ctx, b, streamParsed, "schedule", 64, func(ctx context.Context, domain string, p Parsed) error {
 			if s := bySite[domain]; s != nil {
 				s.apply(ctx, p)
 			}
+			return nil
 		})
 	})
 	return g.Wait()

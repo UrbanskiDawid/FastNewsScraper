@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -30,10 +31,11 @@ func TestBusRoundTrip(t *testing.T) {
 	cctx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- consume(cctx, b, streamResults, "test", 4, func(_ context.Context, site string, m msg) {
+		done <- consume(cctx, b, streamResults, "test", 4, func(_ context.Context, site string, m msg) error {
 			if m.N == 7 {
 				got <- site
 			}
+			return nil
 		})
 	}()
 	if err := b.publish(ctx, "result", "bbc.com", msg{7}); err != nil {
@@ -54,5 +56,47 @@ func TestBusRoundTrip(t *testing.T) {
 	s, _ := b.js.Stream(ctx, streamResults)
 	if i, _ := s.Info(ctx); i.State.Msgs != 1 {
 		t.Fatalf("RESULTS holds %d messages, want 1: the recording", i.State.Msgs)
+	}
+}
+
+// A message whose handler fails comes again; once handled, it doesn't.
+func TestBusRedeliversOnFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	nakDelay = 50 * time.Millisecond
+	b, err := openBus(ctx, "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	tries := make(chan int, 8)
+	n := 0
+	cctx, stop := context.WithCancel(ctx)
+	defer stop()
+	go consume(cctx, b, streamParsed, "test", 1, func(context.Context, string, struct{}) error {
+		n++
+		tries <- n
+		if n < 3 {
+			return errors.New("not yet")
+		}
+		return nil
+	})
+	if err := b.publish(ctx, "parsed", "x.com", struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	for want := 1; want <= 3; want++ {
+		select {
+		case got := <-tries:
+			if got != want {
+				t.Fatalf("try %d, want %d", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("try %d never came", want)
+		}
+	}
+	select {
+	case <-tries:
+		t.Fatal("handled, yet delivered again")
+	case <-time.After(300 * time.Millisecond):
 	}
 }

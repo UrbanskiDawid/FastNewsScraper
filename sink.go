@@ -24,7 +24,7 @@ func runSink(ctx context.Context, b *bus, dir string) error {
 	if err != nil {
 		return err
 	}
-	return consume(ctx, b, streamArticles, "sink", 1, func(ctx context.Context, site string, r Record) {
+	return consume(ctx, b, streamArticles, "sink", 1, func(ctx context.Context, site string, r Record) error {
 		ctx, st := startStage(ctx, stSink, attrSite(site))
 		write(r)
 		articlesReported.Add(ctx, 1, metric.WithAttributes(attrSite(site), attrKind(r.SourceKind), attribute.String("class", r.Class)))
@@ -35,6 +35,7 @@ func runSink(ctx context.Context, b *bus, dir string) error {
 			"published_at", r.PublishedAt, "published_from", r.PublishedFrom, "discovered_at", r.DiscoveredAt,
 			"reported_at", r.ReportedAt, "delay_s", r.DiscoveredAt.Sub(r.PublishedAt).Seconds(), "title", r.Title)
 		st.end(okOutcome)
+		return nil
 	})
 }
 

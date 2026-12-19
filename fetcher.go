@@ -69,10 +69,12 @@ const (
 
 // runFetchers fetches tasks, n at once at most, and publishes each result.
 func runFetchers(ctx context.Context, b *bus, n int, client *http.Client) error {
-	return consume(ctx, b, streamTasks, "fetch", n, func(ctx context.Context, site string, t Task) {
-		if err := b.publish(ctx, "result", site, fetch(ctx, client, t)); err != nil {
+	return consume(ctx, b, streamTasks, "fetch", n, func(ctx context.Context, site string, t Task) error {
+		err := b.publish(ctx, "result", site, fetch(ctx, client, t))
+		if err != nil { // the task comes again, by then expired: the scheduler puts it back
 			slog.ErrorContext(ctx, "publish result", "site", site, "url", t.URL, "err", err)
 		}
+		return err
 	})
 }
 

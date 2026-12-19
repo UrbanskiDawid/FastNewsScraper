@@ -80,16 +80,19 @@ type Record struct {
 
 // runParsers parses results, n at once at most.
 func runParsers(ctx context.Context, b *bus, n int) error {
-	return consume(ctx, b, streamResults, "parse", n, func(ctx context.Context, site string, r Result) {
+	return consume(ctx, b, streamResults, "parse", n, func(ctx context.Context, site string, r Result) error {
 		p, rec := parse(ctx, r)
 		if rec != nil {
 			if err := b.publish(ctx, "article", site, rec); err != nil {
 				slog.ErrorContext(ctx, "publish article", "site", site, "url", rec.URL, "err", err)
+				return err
 			}
 		}
-		if err := b.publish(ctx, "parsed", site, p); err != nil {
+		err := b.publish(ctx, "parsed", site, p)
+		if err != nil {
 			slog.ErrorContext(ctx, "publish parsed", "site", site, "url", r.URL, "err", err)
 		}
+		return err
 	})
 }
 

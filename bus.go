@@ -127,11 +127,16 @@ func (b *bus) publish(ctx context.Context, prefix, site string, v any) error {
 	return err
 }
 
+// nakDelay is how long a message whose handler failed waits to come again.
+var nakDelay = 5 * time.Second
+
 // consume hands every message of stream to handle, n at once at most, until
-// ctx ends. The durable consumer name keeps its place across restarts. The
+// ctx ends. A message is acked once handle succeeds; when it fails, it
+// comes again after nakDelay. The durable consumer name keeps its place
+// across restarts. The
 // time each message waited is reported as stage bus.<queue>, its depth and
 // the n slots as a queue and a resource.
-func consume[T any](ctx context.Context, b *bus, stream, name string, n int, handle func(context.Context, string, T)) error {
+func consume[T any](ctx context.Context, b *bus, stream, name string, n int, handle func(context.Context, string, T) error) error {
 	c, err := b.js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{
 		Durable: name, AckPolicy: jetstream.AckExplicitPolicy, MaxAckPending: n, AckWait: 2 * time.Minute})
 	if err != nil {
@@ -169,7 +174,10 @@ func consume[T any](ctx context.Context, b *bus, stream, name string, n int, han
 				m.Term()
 				return
 			}
-			handle(mctx, site, v)
+			if err := handle(mctx, site, v); err != nil {
+				m.NakWithDelay(nakDelay)
+				return
+			}
 			m.Ack()
 		}()
 	})
